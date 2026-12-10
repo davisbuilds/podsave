@@ -31,6 +31,10 @@ def is_playlist(url: str) -> bool:
     return path.rstrip("/").endswith("/playlist") and "list" in query and "v" not in query
 
 
+def is_video_id(value: str) -> bool:
+    return _VIDEO_ID_RE.match(value) is not None
+
+
 def extract_video_id(url: str) -> str:
     """Return the 11-char YouTube video id from any supported URL shape.
 
@@ -53,14 +57,14 @@ def extract_video_id(url: str) -> str:
         if len(parts) >= 2 and parts[0] in {"shorts", "embed", "v", "live"}:
             candidate = parts[1]
 
-    if not candidate or not _VIDEO_ID_RE.match(candidate):
+    if not candidate or not is_video_id(candidate):
         raise InvalidYouTubeURLError(f"could not extract video id from {url!r}")
     return candidate
 
 
 def timestamp_url(video_id: str, seconds: int) -> str:
     """Return a YouTube URL that jumps to `seconds` into the video."""
-    if not _VIDEO_ID_RE.match(video_id):
+    if not is_video_id(video_id):
         raise InvalidYouTubeURLError(f"invalid video id: {video_id!r}")
     if seconds < 0:
         raise ValueError(f"seconds must be >= 0, got {seconds}")

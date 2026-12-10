@@ -41,14 +41,13 @@ promises.
 - **Next**: reproduce the focus case, then change one prompt or interface behavior
   at a time and compare the resulting notes.
 
-### Reprocessed-note overlap
+### Near-duplicate callouts across reprocessed notes
 
-- **What**: flag substantially duplicate callouts across versions of one video.
-- **Why or evidence**: retries write new note versions, so overlapping excerpts
-  may accumulate rather than overwrite the originals. `next_version_path` and
-  the retry path still do this as of 2026-12-09; no duplicate-noise rate was
-  measured during this audit.
-- **Revisit when**: repeated notes make search or review noisy.
+- **What**: consider flagging substantially similar callouts across versions of one video.
+- **Why or evidence**: search collapses exact repeats across source notes. Retries can
+  produce similar excerpts with different wording or context, which remain separate results.
+- **Revisit when**: examples of near-duplicates make search or review noisy enough
+  to justify comparing similar text.
 
 ### Search and note-hygiene extensions
 

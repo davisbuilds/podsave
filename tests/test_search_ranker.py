@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+
 from podsave.search import ranker
 from podsave.search.callout import Callout
 from podsave.search.index import Note
@@ -14,7 +16,7 @@ def _note(processed: datetime) -> Note:
         path=Path("/tmp/x.md"),
         title="T",
         channel="Ch",
-        video_id="v",
+        video_id="Z0123456789",
         url="https://x",
         published=date(2026, 1, 1),
         processed=processed,
@@ -68,3 +70,38 @@ def test_rank_limit_zero_returns_all() -> None:
     matches = [_match(f"m{i}", 1) for i in range(7)]
     ranked = ranker.rank(matches, limit=0)
     assert len(ranked) == 7
+
+
+def test_rank_keeps_repeats_within_the_winning_note() -> None:
+    match, note = _match("agency", 1)
+    earlier = note.model_copy(
+        update={"path": Path("earlier.md"), "processed": datetime(2025, 1, 1)}
+    )
+    second = match.model_copy(update={"callout": match.callout.model_copy(update={"rank": 2})})
+
+    ranked = ranker.rank([(match, earlier), (match, note), (second, note)])
+
+    assert ranked == [(match, note), (second, note)]
+
+
+@pytest.mark.parametrize(
+    "difference",
+    [{"kind": "quote"}, {"text": "Agency"}, {"context": "On planning"}, {"speaker": "Host"}],
+)
+def test_rank_keeps_callouts_with_different_content(difference: dict[str, str]) -> None:
+    match, note = _match("agency", 1)
+    variant = match.model_copy(update={"callout": match.callout.model_copy(update=difference)})
+    other = note.model_copy(update={"path": Path("other.md")})
+    pairs = [(match, note), (variant, other)]
+
+    assert ranker.rank(pairs) == pairs
+
+
+@pytest.mark.parametrize("video_id", ["", "unknown"])
+def test_rank_keeps_repeats_from_notes_without_a_video_id(video_id: str) -> None:
+    match, note = _match("agency", 1)
+    note = note.model_copy(update={"video_id": video_id})
+    other = note.model_copy(update={"path": Path("other.md")})
+    pairs = [(match, note), (match, other)]
+
+    assert ranker.rank(pairs) == pairs
