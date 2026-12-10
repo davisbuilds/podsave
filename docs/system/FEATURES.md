@@ -60,17 +60,19 @@ Read-only by default. `--clean` only ever touches files in `~/.podsave/tmp/` —
 
 Search every callout in every podsave-tagged note in the vault. Substring/AND-of-tokens, case-insensitive; matches `text` and `context`. Results print as Rich panels in the terminal, ranked by hit count with note recency as tiebreak.
 
+After filtering and ranking, search collapses exact repeated callouts across notes for the same video. The highest-ranked note supplies the excerpt and source link. Callout kind, text, context, speaker, and timestamp must all match. All original note files are preserved.
+
 Filters compose AND-style:
 
 - `--kind quote|insight|spicy_take` — restrict to one callout type.
 - `--channel TEXT` — case-insensitive substring on note channel.
 - `--focus TEXT` — exact slug match on the note's `focus:` field.
 - `--since DATE` — `YYYY-MM-DD` or relative (`30d`, `6m`, `1y`); filters by video publish date.
-- `--limit N` — cap result count, default 20; `0` = unlimited.
+- `--limit N` — cap results after collapsing repeats. Defaults to 20. Use `0` for unlimited results.
 
 `--write` re-renders the same matches into `<vault>/Callouts/Search — <slug> [YYYY-MM-DD].md` using real Obsidian callout syntax with `[[wikilinks]]` back to source notes. The note is tagged `podsave/search` so all written results group in Obsidian's tag pane.
 
-Empty query (`""`) is allowed when at least one filter is set — useful with `--write` to compile every callout from a channel/focus/period into one note. With no query and no filters, every callout in the vault is returned.
+An empty query (`""`) matches all callouts that pass the filters. Use `--limit 0 --write` to compile all results for a channel, focus, or period into one note.
 
 ### `podsave hello` / `podsave version`
 

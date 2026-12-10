@@ -42,6 +42,10 @@ def _seed_note(
     channel: str = "Anthropic",
     filename: str | None = None,
     focus: str | None = None,
+    video_id: str = "QVJcdfkRpH8",
+    processed_at: datetime = datetime(2026, 4, 23, 12, 0, 0),
+    version: int = 1,
+    rank: int = 1,
 ) -> Path:
     vault.mkdir(parents=True, exist_ok=True)
     extraction = ExtractionResult(
@@ -49,7 +53,7 @@ def _seed_note(
             Insight(
                 kind=kind,  # type: ignore[arg-type]
                 text=text,
-                rank=1,
+                rank=rank,
                 speaker=speaker,
                 start_ms=start_ms,
             )
@@ -60,10 +64,10 @@ def _seed_note(
         focus=focus,
     )
     body = render.render_note(
-        _meta(channel=channel),
+        _meta(video_id=video_id, channel=channel),
         extraction,
-        version=1,
-        processed_at=datetime(2026, 4, 23, 12, 0, 0),
+        version=version,
+        processed_at=processed_at,
         cost_usd={"stt": 0.0, "extract": 0.0},
     )
     name = filename or f"{channel} — {text[:30]}.md"
@@ -158,6 +162,72 @@ def test_search_limit_caps_results(podsave_home: Path, tmp_path: Path) -> None:
     result = runner.invoke(app, ["search", "agency", "--limit", "2"])
     assert result.exit_code == 0
     assert "2 callout" in result.stdout
+
+
+def test_search_collapses_exact_retry_matches_before_limit(
+    podsave_home: Path, tmp_path: Path
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    excerpt = {"text": "Build with agency.", "kind": "quote", "speaker": "A", "start_ms": 17_000}
+    focused = _seed_note(
+        vault,
+        filename="Episode (focus: agency).md",
+        focus="agency",
+        processed_at=datetime(2026, 4, 23, 12, 1),
+        **excerpt,
+    )
+    retry = _seed_note(
+        vault,
+        filename="Episode (v2).md",
+        processed_at=datetime(2026, 4, 23, 12, 2),
+        version=2,
+        rank=2,
+        **excerpt,
+    )
+    other_video = _seed_note(vault, filename="Other video.md", video_id="Z0123456789", **excerpt)
+    originals = {path: path.read_bytes() for path in (focused, retry, other_video)}
+
+    result = runner.invoke(app, ["search", "agency", "--limit", "2", "--write"])
+    assert result.exit_code == 0, result.output
+    assert retry.stem in result.stdout
+    assert other_video.stem in result.stdout
+    assert focused.stem not in result.stdout
+    assert "2 callout(s) across 2 note(s)" in result.stdout
+    (written,) = (vault / "Callouts").glob("*.md")
+    body = written.read_text()
+    assert f"[[{retry.stem}]]" in body
+    assert f"[[{other_video.stem}]]" in body
+    assert f"[[{focused.stem}]]" not in body
+    assert "matches: 2\n" in body
+    assert {path: path.read_bytes() for path in originals} == originals
+
+    focused_result = runner.invoke(app, ["search", "agency", "--focus", "Agency"])
+    assert focused_result.exit_code == 0, focused_result.output
+    assert focused.stem in focused_result.stdout
+    assert "1 callout(s) across 1 note(s)" in focused_result.stdout
+
+
+def test_search_unlimited_preserves_distinct_timestamps(podsave_home: Path, tmp_path: Path) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    for name, start_ms in [("original", 17_000), ("repeat", 17_000), ("later", 42_000)]:
+        _seed_note(
+            vault,
+            text="Build with agency.",
+            kind="quote",
+            speaker="A",
+            start_ms=start_ms,
+            filename=f"{name}.md",
+        )
+
+    result = runner.invoke(app, ["search", "agency", "--limit", "0"])
+    assert result.exit_code == 0, result.output
+    assert "2 callout(s) across 2 note(s)" in result.stdout
+    assert "t=17s" in result.stdout
+    assert "t=42s" in result.stdout
 
 
 def test_search_errors_on_invalid_since(podsave_home: Path, tmp_path: Path) -> None:
