@@ -6,11 +6,12 @@ import re
 from pathlib import Path
 from typing import Any, Literal
 
-from openai import OpenAI
-from pydantic import BaseModel
+from openai import ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
+from openai.types.chat import ChatCompletion
+from pydantic import BaseModel, ValidationError
 
 from podsave.errors import PodsaveError
-from podsave.models import ExtractionResult, Insight, VideoMeta
+from podsave.models import ExtractionResult, ExtractionUsage, Insight, VideoMeta
 
 PROMPT_VERSION = "v2"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "extract_v2.md"
@@ -42,7 +43,9 @@ class _ExtractionPayload(BaseModel):
 
 
 class ExtractionError(PodsaveError):
-    pass
+    def __init__(self, message: str, *, usage: ExtractionUsage | None = None) -> None:
+        super().__init__(message)
+        self.usage = usage
 
 
 def _system_prompt(focus: str | None = None) -> str:
@@ -119,6 +122,10 @@ def extract(
             ],
             response_format=_ExtractionPayload,
         )
+    except (ContentFilterFinishReasonError, LengthFinishReasonError) as exc:
+        failed_completion = getattr(exc, "completion", None)
+        usage = _completion_usage(failed_completion) if failed_completion is not None else None
+        raise ExtractionError(f"OpenAI call failed ({model}): {exc}", usage=usage) from exc
     except Exception as exc:
         raise ExtractionError(
             f"OpenAI call failed ({model}): {exc}\n"
@@ -126,24 +133,35 @@ def extract(
             "(or PODSAVE_OPENAI_API_KEY) and the extraction model name."
         ) from exc
 
-    payload = completion.choices[0].message.parsed
+    usage = _completion_usage(completion)
+    payload = completion.choices[0].message.parsed if completion.choices else None
     if payload is None:
-        raise ExtractionError("OpenAI returned no parsed payload")
+        raise ExtractionError("OpenAI returned no parsed payload", usage=usage)
 
-    items = [_to_insight(item) for item in payload.items]
+    try:
+        items = [_to_insight(item) for item in payload.items]
+    except (ExtractionError, ValidationError) as exc:
+        raise ExtractionError(str(exc), usage=usage) from exc
     items.sort(key=lambda i: i.rank)
     _refine_quote_timestamps(items, raw_transcript.get("words") or [])
     speakers = _project_speakers(payload.speakers)
 
-    usage = completion.usage
     return ExtractionResult(
         items=items,
-        model=model,
+        model=usage.model,
         prompt_version=PROMPT_VERSION,
-        input_tokens=(usage.prompt_tokens if usage else 0),
-        output_tokens=(usage.completion_tokens if usage else 0),
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
         speakers=speakers,
         focus=focus_value,
+    )
+
+
+def _completion_usage(completion: ChatCompletion) -> ExtractionUsage:
+    return ExtractionUsage(
+        model=completion.model,
+        input_tokens=completion.usage.prompt_tokens if completion.usage else None,
+        output_tokens=completion.usage.completion_tokens if completion.usage else None,
     )
 
 

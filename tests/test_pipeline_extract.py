@@ -42,7 +42,8 @@ def test_format_utterances_empty() -> None:
     assert extract._format_utterances({}) == ""
 
 
-def test_extract_parses_openai_response(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("has_usage", [True, False])
+def test_extract_parses_openai_response(monkeypatch: pytest.MonkeyPatch, has_usage: bool) -> None:
     raw_transcript = {
         "utterances": [
             {"speaker": "A", "start": 0, "end": 500, "text": "Hello."},
@@ -73,8 +74,9 @@ def test_extract_parses_openai_response(monkeypatch: pytest.MonkeyPatch) -> None
         message = _Message()
 
     class _Completion:
+        model = "gpt-5.4-mini-2026-03-17"
         choices = [_Choice()]
-        usage = _Usage()
+        usage = _Usage() if has_usage else None
 
     class _FakeParseEndpoint:
         def parse(self, *args: Any, **kwargs: Any) -> _Completion:
@@ -104,10 +106,10 @@ def test_extract_parses_openai_response(monkeypatch: pytest.MonkeyPatch) -> None
     assert result.items[0].kind == "insight"
     assert result.items[1].kind == "quote"
     assert result.items[1].start_ms == 500
-    assert result.model == "gpt-5.4-mini"
+    assert result.model == "gpt-5.4-mini-2026-03-17"
     assert result.prompt_version == "v2"
-    assert result.input_tokens == 1234
-    assert result.output_tokens == 56
+    assert result.input_tokens == (1234 if has_usage else None)
+    assert result.output_tokens == (56 if has_usage else None)
 
 
 def test_extract_raises_on_empty_transcript() -> None:
@@ -196,6 +198,7 @@ def test_extract_returns_speaker_map(monkeypatch: pytest.MonkeyPatch) -> None:
         message = _Message()
 
     class _Completion:
+        model = "gpt-5.4-mini-2026-03-17"
         choices = [_Choice()]
         usage = _Usage()
 
@@ -239,6 +242,7 @@ def _install_fake_openai(
         message = _Message()
 
     class _Completion:
+        model = "gpt-5.4-mini-2026-03-17"
         choices = [_Choice()]
         usage = _Usage()
 
@@ -325,6 +329,7 @@ def test_extract_rejects_unknown_kind(monkeypatch: pytest.MonkeyPatch) -> None:
         message = _Parsed()
 
     class _Completion:
+        model = "gpt-5.4-mini-2026-03-17"
         choices = [_Choice()]
         usage = None
 

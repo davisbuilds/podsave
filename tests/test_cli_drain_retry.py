@@ -11,7 +11,7 @@ from typer.testing import CliRunner, Result
 from podsave.cli import app
 from podsave.errors import DownloadError
 from podsave.models import ExtractionResult, Insight, VideoMeta
-from podsave.pipeline import download
+from podsave.pipeline import download, transcribe
 from podsave.pipeline import extract as extract_mod
 from podsave.storage import log as log_store
 from podsave.storage import paths
@@ -213,3 +213,181 @@ def test_retry_reuses_cache_and_bumps_version(
     assert len(records) == 2
     for rec in records:
         assert rec.cost_usd["stt"] == 0.0
+
+
+@pytest.mark.parametrize("command", ["save", "drain"])
+def test_failed_extraction_retains_fresh_stt_estimate_and_retry_uses_cache(
+    command: str, podsave_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    meta = _meta("failed-video", duration_sec=3600)
+    queue_store.add(meta.url)
+    audio = tmp_path / "audio.mp3"
+    audio.touch()
+    monkeypatch.setattr(download, "probe", lambda url: meta)
+    monkeypatch.setattr(download, "download_audio", lambda *args: audio)
+    monkeypatch.setattr(transcribe, "transcribe", lambda *args, **kwargs: {"text": "fresh"})
+
+    def fail_extraction(*args: Any, **kwargs: Any) -> ExtractionResult:
+        raise extract_mod.ExtractionError("provider unavailable")
+
+    monkeypatch.setattr(extract_mod, "extract", fail_extraction)
+    args = ["save", meta.url] if command == "save" else ["drain", "--json"]
+    failed = runner.invoke(app, args)
+    assert failed.exit_code == 1, failed.output
+    assert "provider unavailable" in failed.output
+    assert queue_store.list_all() == [meta.url]
+    assert list(vault.glob("*.md")) == []
+    (record,) = log_store.read_all()
+    assert record.status == "failed"
+    assert record.cost_usd == {"stt": 0.21}
+    assert record.cost_details["stt"].status == "estimated"
+    assert record.cost_details["stt"].rate_as_of.isoformat() == "2026-02-03"
+    assert record.cost_details["extract"].status == "unknown_usage"
+    assert record.cost_details["extract"].requested_model == "gpt-5.4-mini"
+
+    extraction = _fake_extraction().model_copy(
+        update={"model": "gpt-5.4-2026-03-05", "input_tokens": 20_000, "output_tokens": 500}
+    )
+    monkeypatch.setattr(extract_mod, "extract", lambda *args, **kwargs: extraction)
+    retry = runner.invoke(app, ["retry", meta.video_id])
+    assert retry.exit_code == 0, retry.output
+    failed_run, retry_run = log_store.read_all()
+    assert failed_run == record
+    assert retry_run.cost_usd == {"stt": 0.0, "extract": 0.0575}
+    assert retry_run.cost_details["stt"].status == "cached"
+    assert retry_run.cost_details["extract"].model == extraction.model
+    assert retry_run.cost_details["extract"].rates_usd == {
+        "input_per_million": 2.50,
+        "output_per_million": 15.00,
+    }
+    stats = runner.invoke(app, ["stats"])
+    assert stats.exit_code == 0, stats.output
+    assert "Recorded estimate" in stats.stdout
+    assert "$0.27" in stats.stdout
+    assert "Unestimated stages" in stats.stdout
+
+
+@pytest.mark.parametrize(
+    ("model", "input_tokens", "expected"),
+    [("unlisted-model", 200, "unknown_pricing"), ("gpt-5.4-mini", None, "unknown_usage")],
+)
+def test_retry_leaves_unknown_extraction_cost_unestimated(
+    model: str,
+    input_tokens: int | None,
+    expected: str,
+    podsave_home: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    meta = _meta("cccccccccc3")
+    transcript_store.save(meta.video_id, {"text": "cached"}, meta)
+    extraction = _fake_extraction().model_copy(
+        update={"model": model, "input_tokens": input_tokens}
+    )
+    monkeypatch.setattr(extract_mod, "extract", lambda *args, **kwargs: extraction)
+
+    result = runner.invoke(app, ["retry", meta.video_id])
+    assert result.exit_code == 0, result.output
+    (record,) = log_store.read_all()
+    assert record.cost_usd == {"stt": 0.0}
+    details = record.cost_details["extract"]
+    assert details.status == expected
+    assert details.model == model
+    assert details.input_tokens == input_tokens
+    assert details.output_tokens == 50
+    (note,) = vault.glob("*.md")
+    assert "cost_estimate_partial: true" in note.read_text()
+
+
+def test_dry_run_prices_configured_model_without_credentials(
+    podsave_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    monkeypatch.setenv("PODSAVE_EXTRACTION_MODEL", "unlisted-model")
+    meta = _meta("cccccccccc3")
+    monkeypatch.setattr(download, "probe", lambda url: meta)
+    result = runner.invoke(app, ["save", "--dry-run", meta.url])
+    assert result.exit_code == 0, result.output
+    assert "unlisted-model" in result.stdout
+    assert "unknown price" in result.stdout
+    assert "Known subtotal" in result.stdout
+    assert log_store.read_all() == []
+
+
+@pytest.mark.parametrize("finish_reason", ["stop", "length", "content_filter"])
+def test_paid_sdk_response_without_insights_retains_reported_usage(
+    finish_reason: str, podsave_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+    from openai import OpenAI
+
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    meta = _meta("cccccccccc3")
+    transcript_store.save(meta.video_id, {"text": "cached"}, meta)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/chat/completions"
+        assert json.loads(request.content)["model"] == "gpt-5.4-mini"
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "gpt-5.4-2026-03-05",
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": finish_reason,
+                        "message": {"role": "assistant", "refusal": "No response"},
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 20_000,
+                    "completion_tokens": 500,
+                    "total_tokens": 20_500,
+                },
+            },
+        )
+
+    with OpenAI(
+        api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(respond))
+    ) as client:
+        monkeypatch.setattr(extract_mod, "OpenAI", lambda **kwargs: client)
+        result = runner.invoke(app, ["retry", meta.video_id])
+    assert result.exit_code == 1, result.output
+    assert list(vault.glob("*.md")) == []
+    (record,) = log_store.read_all()
+    assert record.status == "failed"
+    assert record.cost_usd == {"stt": 0.0, "extract": 0.0575}
+    assert record.cost_details["extract"].model == "gpt-5.4-2026-03-05"
+    assert record.cost_details["extract"].requested_model == "gpt-5.4-mini"
+    assert record.cost_details["extract"].input_tokens == 20_000
+
+
+def test_note_write_failure_still_records_extraction_cost(
+    podsave_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    vault.touch()
+    _seed_config(vault)
+    meta = _meta("cccccccccc3")
+    transcript_store.save(meta.video_id, {"text": "cached"}, meta)
+    monkeypatch.setattr(extract_mod, "extract", lambda *args, **kwargs: _fake_extraction())
+
+    result = runner.invoke(app, ["retry", meta.video_id])
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, FileExistsError)
+    (record,) = log_store.read_all()
+    assert record.status == "failed"
+    assert record.cost_usd == {"stt": 0.0, "extract": 0.0003}
+    assert record.note_path is None

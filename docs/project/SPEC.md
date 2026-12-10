@@ -61,7 +61,7 @@ $ podsave retry <video_id>
 
 - **Idempotent on success**: running the same URL twice produces two valid notes (`.md` and ` (v2).md`), never corrupts state, never double-charges STT.
 - **Actionable errors**: every failure names the file or command needed to fix it.
-- **Auditable**: every run (success or failure) appends a `RunRecord` to `~/.podsave/processed.jsonl` with cost breakdown.
+- **Auditable**: every run (success or failure) appends a `RunRecord` to `~/.podsave/processed.jsonl` with known stage estimates and cost provenance.
 - **Cheap to dogfood**: a cached transcript + retry costs pennies.
 - **Minimal deps**: no ffmpeg, no SQLite. Python stdlib + Typer + Pydantic + rich + the three vendor SDKs (yt-dlp, assemblyai, openai).
 

@@ -121,7 +121,7 @@ def test_queue_list_empty(podsave_home: Path) -> None:
     assert "empty" in result.stdout.lower()
 
 
-def test_save_dry_run_prints_preview(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_save_dry_run_prints_preview(podsave_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_meta = VideoMeta(
         video_id="dQw4w9WgXcQ",
         url="https://www.youtube.com/watch?v=dQw4w9WgXcQ",

@@ -20,24 +20,26 @@ class VideoMeta(BaseModel):
     duration_sec: int
 
 
+class StageCost(BaseModel):
+    """Estimate and provenance for one paid stage."""
+
+    status: Literal["estimated", "cached", "unknown_pricing", "unknown_usage"]
+    usd: float | None = None
+    model: str | None = None
+    requested_model: str | None = None
+    duration_sec: int | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    rates_usd: dict[str, float] = Field(default_factory=dict)
+    rate_source: str | None = None
+    rate_as_of: date | None = None
+
+
 class CostEstimate(BaseModel):
     """Predicted cost for running a video through the full pipeline."""
 
-    duration_sec: int
-    stt_usd: float
-    extraction_input_usd: float
-    extraction_output_usd: float
-    total_usd: float
-
-    stt_rate_per_hour: float
-    estimated_input_tokens: int
-    input_rate_per_million: float
-    estimated_output_tokens: int
-    output_rate_per_million: float
-
-    @property
-    def extraction_usd(self) -> float:
-        return self.extraction_input_usd + self.extraction_output_usd
+    stt: StageCost
+    extraction: StageCost
 
 
 class Insight(BaseModel):
@@ -51,14 +53,17 @@ class Insight(BaseModel):
     rank: int = Field(ge=1, le=10)
 
 
-class ExtractionResult(BaseModel):
+class ExtractionUsage(BaseModel):
+    model: str
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+
+
+class ExtractionResult(ExtractionUsage):
     """Output of the extraction step: up to 10 ranked insights plus bookkeeping."""
 
     items: list[Insight]
-    model: str
     prompt_version: str
-    input_tokens: int = 0
-    output_tokens: int = 0
     speakers: dict[str, str] = Field(default_factory=dict)
     """Letter (A/B/C…) → display name. Low-confidence names already include a `(?)` suffix.
 
@@ -78,8 +83,16 @@ class RunRecord(BaseModel):
     note_path: str | None = None
     transcript_path: str | None = None
     cost_usd: dict[str, float] = Field(default_factory=dict)
+    cost_details: dict[str, StageCost] = Field(default_factory=dict)
     duration_sec: int | None = None
     status: RunStatus
     error: str | None = None
     channel: str | None = None
     focus: str | None = None
+
+    def record_cost(self, stage: str, cost: StageCost) -> None:
+        self.cost_details[stage] = cost
+        if cost.usd is not None:
+            self.cost_usd[stage] = cost.usd
+        else:
+            self.cost_usd.pop(stage, None)

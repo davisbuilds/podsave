@@ -50,12 +50,14 @@ Transcripts are the only cache. Re-running the same URL skips download + STT and
 
 ## Command composition
 
-`save`, `drain`, and `retry` share two helpers in `cli.py`:
+`_process_url(url, force, console)` probes and transcribes the URL or loads a
+cached transcript. `save` and each `drain` iteration call it. `_extract_and_render`
+extracts and writes the note and also serves `retry` after it loads the cache.
 
-- `_process_url(meta, estimate, force, console)` — the full pipeline incl. cache short-circuit. Used by `save` and `drain`.
-- `_extract_render_and_log(meta, raw_transcript, stt_cost, cfg, console)` — extraction + render + log only. Used by `retry` directly; `_process_url` calls it at the end.
-
-`drain` wraps `_process_url` in a try/except to swallow `PodsaveError`s, log a `RunRecord(status="failed")`, and keep going. `save` lets errors propagate to `@handle_errors` for a clean exit-1.
+`_track_run` appends one `RunRecord` for each processing attempt. Each paid stage
+updates that record as usage becomes available. The outer command controls the
+exit behavior. `drain` keeps going after a `PodsaveError`, and `save` and `retry`
+surface it as a clean exit-1.
 
 ## External state
 
@@ -73,18 +75,35 @@ Transcripts are the only cache. Re-running the same URL skips download + STT and
 
 ## Error handling
 
-All user-facing errors are `PodsaveError` subclasses with actionable messages (name the file or command to fix the problem). `@handle_errors` on CLI commands converts them to `typer.Exit(1)` with a red `error:` prefix. Inside `drain`, the same errors are caught and logged so the loop can continue.
+All user-facing errors are `PodsaveError` subclasses with actionable messages (name the file or command to fix the problem). `@handle_errors` on CLI commands converts them to `typer.Exit(1)` with a red `error:` prefix. Inside `drain`, the same errors are caught so the loop can continue.
 
 External exceptions (`subprocess.CalledProcessError`, `FileNotFoundError`, `assemblyai.types.TranscriptError`, raw `openai` errors) get wrapped at each pipeline boundary. Raw tracebacks should never reach end users.
 
 ## Cost model
 
-All rates are hard-coded in `src/podsave/utils/cost.py`:
+The rate table in `src/podsave/utils/cost.py` is deliberately finite:
 
-- AssemblyAI `universal-3-pro`: `$0.21/hr`
-- OpenAI `gpt-5.4-mini`: `$0.75/M input`, `$4.50/M output`
+- AssemblyAI `universal-3-pro` uses the historical base transcription estimate
+  of $0.21/hr against the YouTube metadata duration. If AssemblyAI reports a
+  different model, its pricing is unknown. [AssemblyAI launch pricing, 2026-02-03](https://www.assemblyai.com/blog/introducing-universal-3-pro)
+- GPT-5.4 mini uses $0.75/M input and $4.50/M output tokens. GPT-5.4 uses $2.50/M
+  input and $15.00/M output tokens with the published long-context multipliers.
+  The rate table matches the documented aliases and exact snapshots.
+  [GPT-5.4 mini rates](https://developers.openai.com/api/docs/models/gpt-5.4-mini),
+  [GPT-5.4 rates](https://developers.openai.com/api/docs/models/gpt-5.4), verified 2026-12-10.
 
-`cost.estimate(duration_sec)` is used for `--dry-run` previews and as an optimistic "you saved ~$X" printout when a cached transcript short-circuits STT. The `RunRecord.cost_usd` field records actual spend (AssemblyAI charge from the duration; OpenAI charge from real `input_tokens`/`output_tokens` in the completion).
+The preview pairs the configured model with heuristic token counts. After an
+extraction call, Podsave uses the returned model and usage, including a failed
+completion when the SDK exposes it. The OpenAI estimate charges all input at the
+standard input rate. Actual bills can differ due to caching discounts, AssemblyAI
+add-ons, account terms, or provider attempts without usage receipts.
+
+`RunRecord.cost_usd` contains numeric estimates for known stages and zero STT when
+using cached text. `cost_details` records the estimated, cached, `unknown_usage`,
+or `unknown_pricing` status, model and usage where available, and the rate source,
+date and units. A stage that has yet to start has no entry. Historic records keep
+their original numeric estimates and load without `cost_details`. Aggregate
+estimates include known costs on failed runs and exclude unestimated stages.
 
 ## Non-goals in v1
 
