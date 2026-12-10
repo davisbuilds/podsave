@@ -64,8 +64,10 @@ Environment overrides:
 - Do not run `save`, `drain`, or `retry` with placeholder keys.
 - `retry <video_id>` skips download and STT but still spends extraction tokens.
 - `drain` continues past failures and leaves failed URLs in the queue.
-- `PODSAVE_INTEGRATION=1 uv run pytest -q` uses real YouTube/API services and costs
-  money; run it only when explicitly needed.
+- `PODSAVE_INTEGRATION=1 uv run pytest -q` enables the real AssemblyAI
+  transcription test when `PODSAVE_ASSEMBLYAI_API_KEY` and
+  `PODSAVE_INTEGRATION_AUDIO` are supplied. It costs money and does not exercise
+  the complete YouTube-to-note pipeline; run it only when explicitly needed.
 
 ## Common Commands
 
