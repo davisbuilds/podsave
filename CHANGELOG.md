@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Estimate extraction costs using the returned model and token usage. Preserve known
+  stage costs on failed runs, flag missing estimates, and record the rates used.
+
 ## [0.2.0](https://github.com/davisbuilds/podsave/compare/v0.1.1...v0.2.0) (2026-11-23)
 
 

@@ -29,11 +29,12 @@ def render_note(
     version: int,
     processed_at: datetime,
     cost_usd: dict[str, float],
+    cost_estimate_partial: bool = False,
 ) -> str:
     """Return the full markdown document for this video's note."""
     return "\n".join(
         [
-            _frontmatter(meta, extraction, version, processed_at, cost_usd),
+            _frontmatter(meta, extraction, version, processed_at, cost_usd, cost_estimate_partial),
             "",
             f"# {meta.title}",
             "",
@@ -55,6 +56,7 @@ def _frontmatter(
     version: int,
     processed_at: datetime,
     cost_usd: dict[str, float],
+    cost_estimate_partial: bool,
 ) -> str:
     cost_total = round(sum(cost_usd.values()), 4)
     published = meta.published.isoformat() if meta.published else ""
@@ -72,6 +74,8 @@ def _frontmatter(
         f"prompt_version: {extraction.prompt_version}",
         f"cost_usd: {cost_total}",
     ]
+    if cost_estimate_partial:
+        lines.append("cost_estimate_partial: true")
     if extraction.focus:
         lines.append(f'focus: "{_yaml_quote(extraction.focus)}"')
     lines.append("tags:")

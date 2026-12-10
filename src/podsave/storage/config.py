@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -68,17 +69,13 @@ def load_config() -> Config:
             f"config not found at {cfg_path} — run `podsave init` to create it"
         )
 
-    raw = tomllib.loads(cfg_path.read_text())
+    raw = _read_config()
     api_keys = raw.get("api_keys", {})
     paths_section = raw.get("paths", {})
-    extraction = raw.get("extraction", {})
 
     openai_key = os.environ.get("PODSAVE_OPENAI_API_KEY", api_keys.get("openai", ""))
     assemblyai_key = os.environ.get("PODSAVE_ASSEMBLYAI_API_KEY", api_keys.get("assemblyai", ""))
     vault = os.environ.get("PODSAVE_VAULT_PATH", paths_section.get("vault", paths.DEFAULT_VAULT))
-    model = os.environ.get(
-        "PODSAVE_EXTRACTION_MODEL", extraction.get("model", DEFAULT_EXTRACTION_MODEL)
-    )
 
     missing: list[str] = []
     if not openai_key or openai_key == PLACEHOLDER:
@@ -96,5 +93,27 @@ def load_config() -> Config:
         openai_api_key=openai_key,
         assemblyai_api_key=assemblyai_key,
         vault_path=Path(vault).expanduser(),
-        extraction_model=model,
+        extraction_model=_extraction_model(raw),
     )
+
+
+def _read_config() -> dict[str, Any]:
+    try:
+        return tomllib.loads(paths.config_path().read_text())
+    except FileNotFoundError:
+        return {}
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigInvalidError(f"invalid config at {paths.config_path()}: {exc}") from exc
+
+
+def _extraction_model(raw: dict[str, Any]) -> str:
+    model = os.environ.get(
+        "PODSAVE_EXTRACTION_MODEL", raw.get("extraction", {}).get("model", DEFAULT_EXTRACTION_MODEL)
+    )
+    if not isinstance(model, str) or not model.strip():
+        raise ConfigInvalidError("extraction model must be a nonempty string")
+    return model
+
+
+def preview_extraction_model() -> str:
+    return _extraction_model(_read_config())

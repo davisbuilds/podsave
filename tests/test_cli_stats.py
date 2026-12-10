@@ -79,3 +79,17 @@ def test_stats_handles_missing_channel(podsave_home: Path) -> None:
     result = runner.invoke(app, ["stats"])
     assert result.exit_code == 0
     assert "unknown" in result.stdout.lower()
+
+
+def test_stats_reads_existing_records_without_cost_details(podsave_home: Path) -> None:
+    podsave_home.mkdir()
+    old_record = _record("legacy", cost={"stt": 0.20, "extract": 0.04})
+    (podsave_home / "processed.jsonl").write_text(
+        old_record.model_dump_json(exclude={"cost_details"}) + "\n"
+    )
+
+    (loaded,) = log_store.read_all()
+    assert loaded == old_record
+    stats = runner.invoke(app, ["stats"])
+    assert stats.exit_code == 0, stats.output
+    assert "$0.24" in stats.stdout

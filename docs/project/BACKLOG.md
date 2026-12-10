@@ -96,27 +96,13 @@ promises.
 - **Next**: scope one short-video case and run it only when a non-trivial pipeline
   change justifies the cost, following [Operations](../system/OPERATIONS.md#local-verification).
 
-### Make recorded costs model-aware before using them for budgets
-
-- **What:** qualify cost accounting for the configured extraction model and for
-  failed paid runs before treating the displayed total as a spend ledger.
-- **Evidence, 2026-12-09:** `Config.extraction_model` is configurable, but
-  `cli._extraction_cost` always applies the same input/output constants from
-  `utils/cost.py`, ignoring the result’s `model` field. The constants describe
-  historical estimates. This audit did not call providers or verify current
-  rates. Extraction exceptions occur before the successful run record is
-  appended, so recorded totals also need a failure-path accounting review.
-- **Next:** retain model and rate provenance with usage, make unknown pricing
-  explicit, and exercise extraction failure after paid transcription. Reconcile
-  against provider evidence before adding a budget warning or hard cap.
-
 ### Cost and budget guardrails
 
 - **What**: consider a monthly spend warning in stats and an optional pre-run cap.
 - **Why or evidence**: the pipeline uses paid STT and extraction APIs; the earlier
   Roadmap identified cost visibility as a possible control. No budget threshold
-  or enforcement policy has been selected. Resolve the model/rate and failed-run
-  accounting gap above before interpreting the recorded total as actual spend.
+  or enforcement policy has been selected. Reconcile the [recorded estimates](../system/ARCHITECTURE.md#cost-model) against provider billing before setting
+  a threshold; unknown costs and older entries can leave the total incomplete.
 - **Revisit when**: actual spending or surprise charges justify a limit. Define
   whether the cap warns or blocks and how retries count before building it.
 

@@ -1,33 +1,33 @@
 from __future__ import annotations
 
+from podsave.models import ExtractionUsage
 from podsave.utils import cost as cost_utils
 
 
 def test_zero_duration_is_zero_cost() -> None:
     est = cost_utils.estimate(0)
-    assert est.stt_usd == 0
-    assert est.extraction_input_usd == 0
-    assert est.total_usd == est.extraction_output_usd
+    assert est.stt.usd == 0
+    assert est.extraction.input_tokens == 0
+    assert est.extraction.usd == 0.0022
 
 
 def test_one_hour_matches_expected_rate() -> None:
     est = cost_utils.estimate(3600)
-    assert est.duration_sec == 3600
-    assert est.stt_usd == round(cost_utils.ASSEMBLYAI_PER_HOUR_USD, 4)
-    assert est.estimated_input_tokens == 12_000
+    assert est.stt.duration_sec == 3600
+    assert est.stt.usd == 0.21
+    assert est.extraction.input_tokens == 12_000
 
 
-def test_three_hour_rogan() -> None:
-    est = cost_utils.estimate(3 * 3600)
-    assert est.stt_usd > 0.5
-    assert est.stt_usd < 0.7
-    assert est.estimated_input_tokens == 36_000
+def test_nondefault_model_has_its_own_preview_rate() -> None:
+    est = cost_utils.estimate(3 * 3600, "gpt-5.4")
+    assert est.stt.usd == 0.63
+    assert est.extraction.input_tokens == 36_000
+    assert est.extraction.usd == 0.0975
 
 
-def test_total_is_sum_of_parts() -> None:
-    est = cost_utils.estimate(1800)
-    expected_total = est.stt_usd + est.extraction_input_usd + est.extraction_output_usd
-    assert abs(est.total_usd - expected_total) < 0.001
+def test_large_gpt_5_4_prompts_use_published_long_context_rates() -> None:
+    usage = ExtractionUsage(model="gpt-5.4-2026-03-05", input_tokens=280_000, output_tokens=1000)
+    assert cost_utils.extraction_cost("gpt-5.4", usage).usd == 1.4225
 
 
 def test_format_duration_under_hour() -> None:

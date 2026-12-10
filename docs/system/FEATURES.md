@@ -12,8 +12,8 @@ Creates `~/.podsave/` with `config.toml`, `queue.txt`, `processed.jsonl`, `trans
 
 Processes one YouTube URL end-to-end.
 
-- **`--dry-run`**: prints a panel with video metadata and an estimated cost breakdown (AssemblyAI `$X @ $/hr`, OpenAI `~N tokens @ $/M`). Does not touch the network beyond the metadata probe; no spend.
-- **default**: probe → guard duration → (download + transcribe | cached transcript) → extract → render → write note to vault → append log entry. Prints per-stage status with rich; ends with total spend for the run.
+- **`--dry-run`**: prints metadata and a cost estimate for a fresh run using the configured extraction model. For an unpriced model it displays the known subtotal. Only the YouTube metadata probe uses the network; API credentials are optional.
+- **default**: probe → guard duration → (download + transcribe | cached transcript) → extract → render → write note to vault → append log entry. Prints per-stage status with rich; ends with an estimated cost or known subtotal for the run.
 - **`--force`**: bypasses the 15m floor / 4h ceiling duration guard.
 - **`--focus TEXT`**: narrows extraction to items relevant to a free-form lens (e.g. `--focus "career advice"`). The note lands as a separate file with `(focus: <slug>)` in the basename and `podsave/<slug>` as a sub-tag, so different lenses on the same video coexist. If the model returns zero items, the CLI refuses to write a note (exits 1, logs a `failed` RunRecord). Empty/whitespace focus is treated as no focus.
 - Playlist URLs are rejected before any network call with a `PlaylistURLError`.
@@ -42,7 +42,7 @@ Supports `--focus TEXT` with the same semantics as `save --focus`: the focused n
 
 ### `podsave stats`
 
-Lifetime usage summary read from `processed.jsonl`: completed-note count (split into v1 vs retries), failed-run count, hours of audio processed, total spend, average cost per hour, and a top-channels table by note count + spend. Returns "no runs yet" if the log is empty.
+Lifetime usage summary read from `processed.jsonl`: completed-note count (split into v1 vs retries), failed-run count, hours of audio processed, recorded estimated cost, unestimated stage count when applicable, average estimated cost per hour, and a top-channels table by completed-note count and estimated cost. Returns "no runs yet" if the log is empty.
 
 Channel attribution comes from `RunRecord.channel`, which is recorded on every new run. Older log lines without that field bucket under `(unknown)`.
 
@@ -82,7 +82,7 @@ Every note is Obsidian-flavored markdown written to `<vault>/<Channel — Title 
 
 ### Frontmatter
 
-Typed YAML. Every field is always present so Obsidian property views stay stable:
+Typed YAML. These fields are always present:
 
 ```yaml
 ---
@@ -101,6 +101,8 @@ tags:
   - podsave
 ---
 ```
+
+When a cost estimate is partial, `cost_usd` holds the known subtotal and `cost_estimate_partial: true` flags the missing estimate.
 
 When the run was focused, two extra elements appear: a `focus: "<raw text>"` line in the frontmatter (just above `tags:`) and a `podsave/<slug>` sub-tag alongside `podsave`. Broad runs are unchanged.
 
@@ -125,9 +127,11 @@ When the run was focused, two extra elements appear: a `focus: "<raw text>"` lin
 
 ## Cost awareness
 
-- `--dry-run` always runs before a paid call on the first try.
-- Cached-transcript runs print `saved ~$X` so you see the cache paying off.
-- Every run appends a per-stage breakdown (`{"stt": 0.03, "extract": 0.007}`) to `processed.jsonl`. `jq -c '.cost_usd' ~/.podsave/processed.jsonl | paste -sd+ - | bc` will sum lifetime spend.
+- Use `--dry-run` to preview a fresh processing attempt before making paid calls.
+- Cached-transcript runs show the approximate STT savings and record zero STT cost.
+- `processed.jsonl` keeps the stage estimates and provenance for completed and
+  failed attempts. See the [cost model](ARCHITECTURE.md#cost-model) for coverage
+  and how unestimated stages appear.
 
 ## What's NOT supported in v1
 

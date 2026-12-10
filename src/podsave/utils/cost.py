@@ -1,44 +1,84 @@
-"""Cost estimation for a single video pass.
-
-Rates are knowledge-cutoff estimates (Jan 2026). Real bills should be used to
-calibrate these after Phase 3's first live run.
-"""
+"""Duration- and usage-based estimates using published provider list rates."""
 
 from __future__ import annotations
 
-from podsave.models import CostEstimate
+from datetime import date
 
-#: Priced for AssemblyAI's universal-3-pro speech model.
+from podsave.models import CostEstimate, ExtractionUsage, StageCost
+from podsave.storage.config import DEFAULT_EXTRACTION_MODEL
+
+ASSEMBLYAI_MODEL = "universal-3-pro"
 ASSEMBLYAI_PER_HOUR_USD = 0.21
-
-#: Priced for the default extraction model, gpt-5.4-mini.
-OPENAI_INPUT_PER_MILLION_USD = 0.75
-OPENAI_OUTPUT_PER_MILLION_USD = 4.50
+_ASSEMBLYAI_RATE_SOURCE = "https://www.assemblyai.com/blog/introducing-universal-3-pro"
+_OPENAI_RATE_AS_OF = date(2026, 12, 10)
+_OPENAI_RATES = {
+    "gpt-5.4-mini": ("gpt-5.4-mini", 0.75, 4.50),
+    "gpt-5.4-mini-2026-03-17": ("gpt-5.4-mini", 0.75, 4.50),
+    "gpt-5.4": ("gpt-5.4", 2.50, 15.00),
+    "gpt-5.4-2026-03-05": ("gpt-5.4", 2.50, 15.00),
+}
 
 TOKENS_PER_MINUTE_AUDIO = 200  # WHY: ~150 spoken words/min x ~1.3 tokens/word
 OUTPUT_TOKENS_PER_RUN = 500  # WHY: 10 insights x ~50 tokens each, padded
 
 
-def estimate(duration_sec: int) -> CostEstimate:
-    stt = (duration_sec / 3600.0) * ASSEMBLYAI_PER_HOUR_USD
-
-    input_tokens = int(duration_sec / 60 * TOKENS_PER_MINUTE_AUDIO)
-    extract_in = (input_tokens / 1_000_000.0) * OPENAI_INPUT_PER_MILLION_USD
-    extract_out = (OUTPUT_TOKENS_PER_RUN / 1_000_000.0) * OPENAI_OUTPUT_PER_MILLION_USD
-
-    total = stt + extract_in + extract_out
-
-    return CostEstimate(
+def stt_cost(duration_sec: int | None = None, *, model: str | None = None) -> StageCost:
+    cost = StageCost(
+        status="unknown_usage",
+        requested_model=ASSEMBLYAI_MODEL,
+        model=model,
         duration_sec=duration_sec,
-        stt_usd=round(stt, 4),
-        extraction_input_usd=round(extract_in, 4),
-        extraction_output_usd=round(extract_out, 4),
-        total_usd=round(total, 4),
-        stt_rate_per_hour=ASSEMBLYAI_PER_HOUR_USD,
-        estimated_input_tokens=input_tokens,
-        input_rate_per_million=OPENAI_INPUT_PER_MILLION_USD,
-        estimated_output_tokens=OUTPUT_TOKENS_PER_RUN,
-        output_rate_per_million=OPENAI_OUTPUT_PER_MILLION_USD,
+    )
+    if model is not None and model != ASSEMBLYAI_MODEL:
+        cost.status = "unknown_pricing"
+        return cost
+    cost.rates_usd = {"per_hour": ASSEMBLYAI_PER_HOUR_USD}
+    cost.rate_source = _ASSEMBLYAI_RATE_SOURCE
+    cost.rate_as_of = date(2026, 2, 3)
+    if duration_sec is not None:
+        cost.status = "estimated"
+        cost.usd = round(duration_sec / 3600 * ASSEMBLYAI_PER_HOUR_USD, 4)
+    return cost
+
+
+def extraction_cost(requested_model: str, usage: ExtractionUsage | None = None) -> StageCost:
+    cost = StageCost(status="unknown_usage", requested_model=requested_model)
+    if usage is not None:
+        cost.model = usage.model
+        cost.input_tokens = usage.input_tokens
+        cost.output_tokens = usage.output_tokens
+
+    rate = _OPENAI_RATES.get(cost.model or requested_model)
+    if rate is None:
+        cost.status = "unknown_pricing"
+        return cost
+
+    family, input_rate, output_rate = rate
+    if family == "gpt-5.4" and cost.input_tokens is not None and cost.input_tokens > 272_000:
+        input_rate *= 2
+        output_rate *= 1.5
+    cost.rates_usd = {"input_per_million": input_rate, "output_per_million": output_rate}
+    cost.rate_source = f"https://developers.openai.com/api/docs/models/{family}"
+    cost.rate_as_of = _OPENAI_RATE_AS_OF
+    if cost.input_tokens is not None and cost.output_tokens is not None:
+        cost.status = "estimated"
+        cost.usd = round(
+            (cost.input_tokens * input_rate + cost.output_tokens * output_rate) / 1e6, 4
+        )
+    return cost
+
+
+def estimate(duration_sec: int, model: str = DEFAULT_EXTRACTION_MODEL) -> CostEstimate:
+    return CostEstimate(
+        stt=stt_cost(duration_sec),
+        extraction=extraction_cost(
+            model,
+            ExtractionUsage(
+                model=model,
+                input_tokens=int(duration_sec / 60 * TOKENS_PER_MINUTE_AUDIO),
+                output_tokens=OUTPUT_TOKENS_PER_RUN,
+            ),
+        ),
     )
 
 

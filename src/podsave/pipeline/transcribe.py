@@ -9,6 +9,7 @@ import assemblyai as aai
 from rich.console import Console
 
 from podsave.errors import TranscriptionError
+from podsave.utils.cost import ASSEMBLYAI_MODEL
 
 
 def transcribe(audio_path: Path, api_key: str, *, console: Console | None = None) -> dict[str, Any]:
@@ -24,7 +25,7 @@ def transcribe(audio_path: Path, api_key: str, *, console: Console | None = None
     transcriber = aai.Transcriber(
         config=aai.TranscriptionConfig(
             speaker_labels=True,
-            speech_models=["universal-3-pro"],
+            speech_models=[ASSEMBLYAI_MODEL],
         )
     )
 
