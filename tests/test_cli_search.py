@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from podsave.cli import app
@@ -87,6 +88,57 @@ def test_search_basic_invocation(podsave_home: Path, tmp_path: Path) -> None:
     assert result.exit_code == 0, (result.stdout or "") + (result.stderr or "")
     assert "Reasoning" in result.stdout
     assert "Hallucination" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "frontmatter",
+    [
+        pytest.param(b"title: \xff", id="invalid-utf8"),
+        pytest.param(b"- podsave", id="frontmatter-sequence"),
+        pytest.param(b"tags: 42", id="numeric-tags"),
+        pytest.param(b"tags: {podsave: true}", id="mapping-tags"),
+    ],
+)
+def test_search_skips_malformed_vault_note(
+    podsave_home: Path, tmp_path: Path, frontmatter: bytes
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    source = _seed_note(vault, text="Reasoning is the new bottleneck.", filename="source.md")
+    unrelated = vault / "malformed.md"
+    malformed = b"---\n" + frontmatter + b"\n---\n\n> [!note] 1. Insight\n> Unrelated reasoning.\n"
+    unrelated.write_bytes(malformed)
+
+    result = runner.invoke(app, ["search", "reasoning", "--write"])
+
+    assert result.exit_code == 0, result.exception
+    assert "1 callout(s) across 1 note(s)" in result.stdout
+    assert "Reasoning is the new bottleneck." in result.stdout
+    assert "Unrelated reasoning." not in result.stdout
+    (written,) = (vault / "Callouts").glob("*.md")
+    text = written.read_text()
+    assert f"[[{source.stem}]]" in text
+    assert "notes_searched: 1\n" in text
+    assert unrelated.read_bytes() == malformed
+
+
+def test_search_accepts_podsave_tag_alongside_non_string_values(
+    podsave_home: Path, tmp_path: Path
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    vault.mkdir()
+    (vault / "source.md").write_text(
+        "---\ntags: [podsave, 42]\n---\n\n"
+        "> [!note] 1. Insight\n> Reasoning is the new bottleneck.\n"
+    )
+
+    result = runner.invoke(app, ["search", "reasoning"])
+
+    assert result.exit_code == 0, result.exception
+    assert "Reasoning is the new bottleneck." in result.stdout
 
 
 def test_search_no_matches_exits_zero_with_message(podsave_home: Path, tmp_path: Path) -> None:

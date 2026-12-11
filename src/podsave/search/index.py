@@ -39,8 +39,8 @@ class Note(BaseModel):
 def walk_vault(vault_dir: Path) -> list[Note]:
     """Return every podsave-tagged note under `vault_dir`, recursively.
 
-    Skips dotfiles/dotdirs (e.g. `.obsidian/`, `.git/`) and any markdown that
-    doesn't carry `podsave` in its frontmatter `tags:` list.
+    Skips hidden paths, unreadable files, and Markdown without a frontmatter
+    mapping whose `tags` list includes `podsave`.
     """
     notes: list[Note] = []
     for path in sorted(vault_dir.rglob("*.md")):
@@ -78,15 +78,17 @@ def _try_parse(path: Path) -> Note | None:
     """Return the parsed Note if the file is a podsave note, else None."""
     try:
         text = path.read_text()
-    except OSError:
+    except OSError, UnicodeDecodeError:
         return None
     try:
         fm_text, body = _split_frontmatter(text)
-        fm = yaml.safe_load(fm_text) or {}
+        fm = yaml.safe_load(fm_text)
     except ValueError, yaml.YAMLError:
         return None
-    tags = fm.get("tags") or []
-    if "podsave" not in [str(t) for t in tags]:
+    if not isinstance(fm, dict):
+        return None
+    tags = fm.get("tags")
+    if not isinstance(tags, list) or "podsave" not in tags:
         return None
     return _note_from_parts(path, fm, body)
 
