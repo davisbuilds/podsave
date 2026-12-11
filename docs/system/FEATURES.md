@@ -60,6 +60,8 @@ Read-only by default. `--clean` only ever touches files in `~/.podsave/tmp/` —
 
 Search every callout in every podsave-tagged note in the vault. Substring/AND-of-tokens, case-insensitive; matches `text` and `context`. Results print as Rich panels in the terminal, ranked by hit count with note recency as tiebreak.
 
+Search skips hidden paths, unreadable or undecodable Markdown, and files without a YAML frontmatter mapping whose `tags` list includes `podsave`.
+
 After filtering and ranking, search collapses exact repeated callouts across notes for the same video. The highest-ranked note supplies the excerpt and source link. Callout kind, text, context, speaker, and timestamp must all match. All original note files are preserved.
 
 Filters compose AND-style:
