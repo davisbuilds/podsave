@@ -22,6 +22,11 @@ Fix simple, quick, or blocking issues inline when within the active task's scope
   reference. Roadmap records selected direction; Git and PRs hold routine shipped
   history. Revisit the broader list during prioritization or when stale entries
   impede work.
+- **Queue marker:** a line `Queue: ready (verified <short-sha>, YYYY-MM-DD)` in an
+  entry means the maintainer approved it for unattended agent work after its
+  premise was verified at that commit. Only the maintainer's triage adds it;
+  agents never add it on their own. Remove it when the premise changes or the
+  entry needs a decision.
 
 The earlier working menu supplied these candidates; they are not package-version
 promises.
@@ -113,3 +118,69 @@ promises.
   type checker (2026-12-09). That is a candidate, not evidence of an existing type bug.
 - **Next**: try the checker against current code and assess actionable findings
   and maintenance cost before making it a gate.
+
+### Search results notes feed back into search
+
+- **What**: `search --write` notes are tagged `podsave`, so later searches index
+  them as source notes with an empty `video_id`. A matching timestamped quote then
+  makes `search` exit 1 with `invalid video id: ''`, and other matches show up
+  twice. The results note's `title` frontmatter is also invalid YAML for queries
+  containing an apostrophe.
+- **Why or evidence**: reproduced 2026-12-16 at cfe29e9 with a temporary
+  `PODSAVE_HOME` and vault: `search memory --write` exits 0, then `search memory`
+  exits 1. `index.walk_vault` accepts any note tagged `podsave`
+  (`search/index.py:90-93`), and `search/render.py` tags results notes `podsave`
+  and `podsave/search`.
+- **Next**: exclude `podsave/search` notes in `walk_vault`, emit the title with
+  `_yaml_quote`, and add a write-then-search CLI regression test plus a title
+  round-trip test covering `'`, `"` and `\`.
+
+Queue: ready (verified cfe29e9, 2026-12-16)
+
+### Isolate every test from the default state directory
+
+- **What**: test isolation is opt-in (`podsave_home`).
+  `test_save_rejects_playlist_url_with_clean_error` runs without it and appends a
+  failed `RunRecord` to the default `~/.podsave/processed.jsonl` on every local
+  run.
+- **Why or evidence**: on 2026-12-16 at cfe29e9, a full-suite run with
+  `PODSAVE_HOME` set to an empty temporary directory left a
+  `playlist?list=PLabc123` failure record there.
+- **Next**: make `PODSAVE_HOME` and `PODSAVE_VAULT_PATH` isolation autouse in
+  `tests/conftest.py`, keep `podsave_home` returning the same path, and add a
+  guard test that `paths.get_home()` resolves under `tmp_path`.
+
+Queue: ready (verified cfe29e9, 2026-12-16)
+
+### Quote timestamp snapping mismatches contractions and repeated phrases
+
+- **What**: `_refine_quote_timestamps` (`pipeline/extract.py:183-235`) splits the
+  quote into tokens but compares them against whole normalized transcript words,
+  so "don't" (normalized `"don t"`) never equals the quote token `"don"`. The
+  four-word fallback also takes the first match anywhere in the transcript and
+  ignores the model's `start_ms`.
+- **Why or evidence**: offline reproduction on 2026-12-16 at cfe29e9: "I don't
+  think scaling…" kept the coarse 590000 ms (true start 600200 ms), and a
+  paraphrased quote at about 50:00 snapped to 10300 ms.
+- **Next**: tokenize transcript words the same way as the quote, keeping a
+  token-to-word map; accept the match nearest the model timestamp and reject
+  fallback matches more than ±5 minutes away. Add both cases as red tests.
+
+Queue: ready (verified cfe29e9, 2026-12-16)
+
+### Drain stops on unwrapped transcription and cache errors
+
+- **What**: `drain` continues only past a `PodsaveError` (`cli.py:430`). An
+  `httpx` transport error during AssemblyAI polling, a corrupt cached transcript
+  JSON, or an `OSError` while writing the note escapes as a raw traceback and
+  abandons the rest of the queue.
+- **Why or evidence**: reproduced 2026-12-16 at cfe29e9 with fakes and a queue of
+  [bad, good]: both `httpx.ConnectError` and a truncated cached `<id>.json` exit 1,
+  leave both URLs queued and write 0 notes.
+- **Next**: wrap these at the transcribe, transcript-store and note-write
+  boundaries as `PodsaveError` subclasses with a recovery hint, without adding a
+  direct `httpx` dependency (catch broadly at the AssemblyAI boundary and re-raise
+  as `TranscriptionError`), and add the two drain regression tests. Persisting
+  the AssemblyAI transcript id is a separate change.
+
+Queue: ready (verified cfe29e9, 2026-12-16)
