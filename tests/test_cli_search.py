@@ -167,6 +167,28 @@ def test_search_with_write_drops_results_note(podsave_home: Path, tmp_path: Path
     assert "[[a]]" in text
 
 
+def test_search_skips_earlier_results_notes(podsave_home: Path, tmp_path: Path) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    _seed_note(
+        vault,
+        text="Working memory is the bottleneck.",
+        kind="quote",
+        speaker="Alice",
+        start_ms=83_000,
+        filename="a.md",
+    )
+
+    first = runner.invoke(app, ["search", "memory", "--write"])
+    assert first.exit_code == 0, (first.stdout or "") + (first.stderr or "")
+
+    second = runner.invoke(app, ["search", "memory"])
+    assert second.exit_code == 0, (second.stdout or "") + (second.stderr or "")
+    assert "1 callout(s) across 1 note(s)" in second.stdout
+    assert second.stdout.count("Working memory is the bottleneck.") == 1
+
+
 def test_search_filters_pass_through(podsave_home: Path, tmp_path: Path) -> None:
     runner.invoke(app, ["init", "--no-prompt"])
     vault = tmp_path / "vault"

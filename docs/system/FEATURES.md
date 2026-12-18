@@ -60,7 +60,7 @@ Read-only by default. `--clean` only ever touches files in `~/.podsave/tmp/` —
 
 Search every callout in every podsave-tagged note in the vault. Substring/AND-of-tokens, case-insensitive; matches `text` and `context`. Results print as Rich panels in the terminal, ranked by hit count with note recency as tiebreak.
 
-Search skips hidden paths, unreadable or undecodable Markdown, and files without a YAML frontmatter mapping whose `tags` list includes `podsave`.
+Search skips hidden paths, unreadable or undecodable Markdown, files without a YAML frontmatter mapping whose `tags` list includes `podsave`, and `--write` results notes tagged `podsave/search`.
 
 After filtering and ranking, search collapses exact repeated callouts across notes for the same video. The highest-ranked note supplies the excerpt and source link. Callout kind, text, context, speaker, and timestamp must all match. All original note files are preserved.
 
@@ -72,7 +72,7 @@ Filters compose AND-style:
 - `--since DATE` — `YYYY-MM-DD` or relative (`30d`, `6m`, `1y`); filters by video publish date.
 - `--limit N` — cap results after collapsing repeats. Defaults to 20. Use `0` for unlimited results.
 
-`--write` re-renders the same matches into `<vault>/Callouts/Search — <slug> [YYYY-MM-DD].md` using real Obsidian callout syntax with `[[wikilinks]]` back to source notes. The note is tagged `podsave/search` so all written results group in Obsidian's tag pane.
+`--write` re-renders the same matches into `<vault>/Callouts/Search — <slug> [YYYY-MM-DD].md` using real Obsidian callout syntax with `[[wikilinks]]` back to source notes. The note is tagged `podsave/search` so all written results group in Obsidian's tag pane. That tag also keeps results notes out of later searches, so they never count or match as source notes.
 
 An empty query (`""`) matches all callouts that pass the filters. Use `--limit 0 --write` to compile all results for a channel, focus, or period into one note.
 

@@ -39,8 +39,9 @@ class Note(BaseModel):
 def walk_vault(vault_dir: Path) -> list[Note]:
     """Return every podsave-tagged note under `vault_dir`, recursively.
 
-    Skips hidden paths, unreadable files, and Markdown without a frontmatter
-    mapping whose `tags` list includes `podsave`.
+    Skips hidden paths, unreadable files, Markdown without a frontmatter
+    mapping whose `tags` list includes `podsave`, and `search --write` results
+    notes tagged `podsave/search`.
     """
     notes: list[Note] = []
     for path in sorted(vault_dir.rglob("*.md")):
@@ -88,7 +89,7 @@ def _try_parse(path: Path) -> Note | None:
     if not isinstance(fm, dict):
         return None
     tags = fm.get("tags")
-    if not isinstance(tags, list) or "podsave" not in tags:
+    if not isinstance(tags, list) or "podsave" not in tags or "podsave/search" in tags:
         return None
     return _note_from_parts(path, fm, body)
 
