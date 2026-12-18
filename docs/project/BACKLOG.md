@@ -119,24 +119,6 @@ promises.
 - **Next**: try the checker against current code and assess actionable findings
   and maintenance cost before making it a gate.
 
-### Search results notes feed back into search
-
-- **What**: `search --write` notes are tagged `podsave`, so later searches index
-  them as source notes with an empty `video_id`. A matching timestamped quote then
-  makes `search` exit 1 with `invalid video id: ''`, and other matches show up
-  twice. The results note's `title` frontmatter is also invalid YAML for queries
-  containing an apostrophe.
-- **Why or evidence**: reproduced 2026-12-16 at cfe29e9 with a temporary
-  `PODSAVE_HOME` and vault: `search memory --write` exits 0, then `search memory`
-  exits 1. `index.walk_vault` accepts any note tagged `podsave`
-  (`search/index.py:90-93`), and `search/render.py` tags results notes `podsave`
-  and `podsave/search`.
-- **Next**: exclude `podsave/search` notes in `walk_vault`, emit the title with
-  `_yaml_quote`, and add a write-then-search CLI regression test plus a title
-  round-trip test covering `'`, `"` and `\`.
-
-Queue: ready (verified cfe29e9, 2026-12-16)
-
 ### Isolate every test from the default state directory
 
 - **What**: test isolation is opt-in (`podsave_home`).

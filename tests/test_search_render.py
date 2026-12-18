@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime
 from pathlib import Path
 
+import pytest
+import yaml
 from rich.console import Console
 
 from podsave.search import render
@@ -113,6 +115,22 @@ def test_render_vault_note_writes_obsidian_callouts_with_wikilinks(tmp_path: Pat
     assert 'query: "reasoning"' in text
     assert "kind: insight" in text
     assert "  - podsave\n  - podsave/search" in text
+
+
+@pytest.mark.parametrize("query", ["don't", 'say "hi"', "a\\b"])
+def test_render_vault_note_title_round_trips_through_yaml(tmp_path: Path, query: str) -> None:
+    out_path = render.render_vault_note(
+        tmp_path,
+        [_quote_match()],
+        query=query,
+        notes_searched=1,
+        filters={},
+        generated_at=datetime(2026, 4, 26, 12, 0, 0),
+    )
+    fm_text = out_path.read_text().split("---\n")[1]
+    fm = yaml.safe_load(fm_text)
+    assert fm["title"] == f'Search — "{query}"'
+    assert fm["query"] == query
 
 
 def test_render_vault_note_filename_slugs_query(tmp_path: Path) -> None:
