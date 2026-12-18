@@ -136,6 +136,18 @@ def test_walk_vault_skips_non_podsave_notes(tmp_path: Path) -> None:
     assert notes[0].title == "Claude Opus 4.7"
 
 
+def test_walk_vault_skips_search_results_notes(tmp_path: Path) -> None:
+    _write_note(tmp_path, _extraction(), filename="source.md")
+    callouts = tmp_path / "Callouts"
+    callouts.mkdir()
+    (callouts / "results.md").write_text(
+        "---\ntitle: Results\ntags:\n  - podsave\n  - podsave/search\n---\n\n"
+        "> [!note] 1. Insight\n> Reasoning depth trades off.\n"
+    )
+    notes = index.walk_vault(tmp_path)
+    assert [n.path.name for n in notes] == ["source.md"]
+
+
 def test_walk_vault_skips_dot_directories(tmp_path: Path) -> None:
     _write_note(tmp_path, _extraction(), filename="real.md")
     obsidian_dir = tmp_path / ".obsidian"
