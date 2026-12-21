@@ -17,6 +17,7 @@ PROMPT_VERSION = "v2"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "extract_v2.md"
 _QUOTE_MATCH_PREFIX_WORDS = 8
 _QUOTE_MATCH_FALLBACK_WORDS = 4
+_QUOTE_MATCH_FALLBACK_MAX_DISTANCE_MS = 300_000
 
 # WHY: the schema the model is asked to match is kept separate from Insight so the
 # wire format and the domain model can evolve independently.
@@ -186,48 +187,60 @@ def _refine_quote_timestamps(items: list[Insight], words: list[dict[str, Any]]) 
     AssemblyAI utterances can span many minutes on monologue content, so the
     model often has only a coarse timestamp to return. When word-level data is
     available we match the quote's opening words against the word stream and
-    overwrite start_ms with the true start. Leaves the model's value alone when
-    no match is found or no words are available.
+    prefer eight-token matches, then four-token matches within five minutes of
+    the model timestamp. Select the nearest usable timestamp within that tier,
+    or the first match when the model timestamp is absent. Leave the model's
+    value alone when no usable match is found or no words are available.
     """
     if not words:
         return
-    normalized_words = [_normalize_for_match(w.get("text") or "") for w in words]
+    normalized_tokens: list[str] = []
+    token_word_indices: list[int] = []
+    for word_index, word in enumerate(words):
+        tokens = _normalize_for_match(word.get("text") or "").split()
+        normalized_tokens.extend(tokens)
+        token_word_indices.extend([word_index] * len(tokens))
     for item in items:
         if item.kind != "quote":
             continue
-        found = _find_word_start_ms(item.text, normalized_words, words)
+        found = _find_word_start_ms(
+            item.text, normalized_tokens, token_word_indices, words, item.start_ms
+        )
         if found is not None:
             item.start_ms = found
 
 
 def _find_word_start_ms(
     quote_text: str,
-    normalized_words: list[str],
+    normalized_tokens: list[str],
+    token_word_indices: list[int],
     words: list[dict[str, Any]],
+    model_start_ms: int | None,
 ) -> int | None:
     query_tokens = _normalize_for_match(quote_text).split()
-    if not query_tokens:
-        return None
     for n in (_QUOTE_MATCH_PREFIX_WORDS, _QUOTE_MATCH_FALLBACK_WORDS):
         prefix = query_tokens[:n]
         if len(prefix) < n:
             continue
-        match_index = _find_subsequence(normalized_words, prefix)
-        if match_index is not None:
-            start = words[match_index].get("start")
-            return int(start) if isinstance(start, (int, float)) else None
-    return None
-
-
-def _find_subsequence(haystack: list[str], needle: list[str]) -> int | None:
-    if not needle or len(needle) > len(haystack):
-        return None
-    first = needle[0]
-    for i in range(len(haystack) - len(needle) + 1):
-        if haystack[i] != first:
-            continue
-        if haystack[i : i + len(needle)] == needle:
-            return i
+        best_start: int | float | None = None
+        for i in range(len(normalized_tokens) - n + 1):
+            if normalized_tokens[i : i + n] != prefix:
+                continue
+            start = words[token_word_indices[i]].get("start")
+            if model_start_ms is None:
+                return int(start) if isinstance(start, (int, float)) else None
+            if not isinstance(start, (int, float)):
+                continue
+            distance = abs(start - model_start_ms)
+            if (
+                n == _QUOTE_MATCH_FALLBACK_WORDS
+                and distance > _QUOTE_MATCH_FALLBACK_MAX_DISTANCE_MS
+            ):
+                continue
+            if best_start is None or distance < abs(best_start - model_start_ms):
+                best_start = start
+        if best_start is not None:
+            return int(best_start)
     return None
 
 

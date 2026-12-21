@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from podsave.models import VideoMeta
+from podsave.models import Insight, VideoMeta
 from podsave.pipeline import extract
 
 
@@ -118,8 +118,6 @@ def test_extract_raises_on_empty_transcript() -> None:
 
 
 def test_refine_quote_timestamps_snaps_to_word_start() -> None:
-    from podsave.models import Insight
-
     words = [
         {"text": "The", "start": 10_000},
         {"text": "world", "start": 10_200},
@@ -148,7 +146,7 @@ def test_refine_quote_timestamps_snaps_to_word_start() -> None:
             kind="quote",
             text="he said something quotable here",
             speaker="A",
-            start_ms=0,
+            start_ms=450_000,
             rank=3,
         ),
     ]
@@ -158,9 +156,236 @@ def test_refine_quote_timestamps_snaps_to_word_start() -> None:
     assert items[2].start_ms == 450_800
 
 
-def test_refine_quote_timestamps_leaves_start_when_no_match() -> None:
-    from podsave.models import Insight
+def test_refine_quote_timestamps_maps_contraction_tokens_to_original_words() -> None:
+    words = [
+        {"text": "Warm-up", "start": 599_000},
+        {"text": "I", "start": 600_200},
+        {"text": "don't", "start": 600_400},
+        {"text": "...", "start": 600_500},
+        {"text": "think", "start": 600_600},
+        {"text": "scaling", "start": 600_800},
+        {"text": "works", "start": 601_000},
+        {"text": "like", "start": 601_200},
+        {"text": "that.", "start": 601_400},
+    ]
+    item = Insight(
+        kind="quote", text="I don't think scaling works like that.", start_ms=590_000, rank=1
+    )
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == 600_200
 
+
+@pytest.mark.parametrize(
+    ("text", "start_ms", "occurrences", "expected"),
+    [
+        (
+            "we need better tools for everyone today now",
+            3_000_000,
+            [
+                (10_300, "we need better tools already exist"),
+                (3_000_200, "we need better tools already exist"),
+            ],
+            3_000_200,
+        ),
+        (
+            "we need better tools for everyone today now",
+            3_000_000,
+            [(10_300, "we need better tools already exist")],
+            3_000_000,
+        ),
+        (
+            "we need better tools for everyone today now",
+            3_000_000,
+            [
+                (10_300, "we need better tools for everyone today now"),
+                (3_000_200, "we need better tools for everyone today now"),
+            ],
+            3_000_200,
+        ),
+        (
+            "we need better tools for everyone today now",
+            3_000_000,
+            [
+                (10_300, "we need better tools for everyone today now"),
+                (3_000_200, "we need better tools already exist"),
+            ],
+            10_300,
+        ),
+        (
+            "we need better tools",
+            3_000_000,
+            [(3_000_200, "we need better tools"), (2_999_800, "we need better tools")],
+            3_000_200,
+        ),
+        (
+            "we need better tools for everyone today now",
+            3_000_000,
+            [
+                (3_000_200, "we need better tools for everyone today now"),
+                (2_999_800, "we need better tools for everyone today now"),
+            ],
+            3_000_200,
+        ),
+        (
+            "we need better tools",
+            0,
+            [(100_000, "we need better tools"), (200, "we need better tools")],
+            200,
+        ),
+        ("we need better tools", 0, [(450_800, "we need better tools")], 0),
+        (
+            "we need better tools",
+            1_000_000,
+            [(1_000_000.9, "we need better tools"), (999_999.9, "we need better tools")],
+            999_999,
+        ),
+        (
+            "we need better tools for everyone today now",
+            1_000_000,
+            [
+                (1_000_000.9, "we need better tools for everyone today now"),
+                (999_999.9, "we need better tools for everyone today now"),
+            ],
+            999_999,
+        ),
+        ("we need better tools", 1_000_000, [(1_300_000.9, "we need better tools")], 1_000_000),
+        ("we need better tools", 1_000_000, [(699_999.9, "we need better tools")], 1_000_000),
+        ("we need better tools", 900, [(0, "we need better tools")], 0),
+        (
+            "we need better tools",
+            None,
+            [(450_800, "we need better tools"), (200, "we need better tools")],
+            450_800,
+        ),
+        (
+            "we need better tools for everyone today now",
+            None,
+            [
+                (200, "we need better tools already exist"),
+                (450_800, "we need better tools for everyone today now"),
+                (500_000, "we need better tools for everyone today now"),
+            ],
+            450_800,
+        ),
+    ],
+    ids=[
+        "nearby-fallback",
+        "distant-fallback",
+        "nearest-eight-tokens",
+        "eight-tokens-before-nearer-fallback",
+        "fallback-tie",
+        "eight-token-tie",
+        "zero-anchor",
+        "zero-rejects-distant-fallback",
+        "fractional-nearest-fallback",
+        "fractional-nearest-eight-tokens",
+        "fractional-positive-distance-limit",
+        "fractional-negative-distance-limit",
+        "zero-word-timestamp",
+        "none-first-fallback",
+        "none-prefers-first-eight-token-match",
+    ],
+)
+def test_refine_quote_timestamps_selects_matching_occurrence(
+    text: str,
+    start_ms: int | None,
+    occurrences: list[tuple[int | float, str]],
+    expected: int,
+) -> None:
+    words = [
+        {"text": word, "start": start} for start, phrase in occurrences for word in phrase.split()
+    ]
+    item = Insight(kind="quote", text=text, start_ms=start_ms, rank=1)
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == expected
+
+
+@pytest.mark.parametrize(
+    ("distance", "expected_fallback"),
+    [(-300_001, 1_000_000), (-300_000, 700_000), (300_000, 1_300_000), (300_001, 1_000_000)],
+)
+def test_refine_quote_timestamps_limits_only_four_token_matches(
+    distance: int,
+    expected_fallback: int,
+) -> None:
+    words = [
+        {"text": word, "start": 1_000_000 + distance}
+        for word in ["we", "need", "better", "tools", "for", "everyone", "today", "now"]
+    ]
+    items = [
+        Insight(kind="quote", text="we need better tools", start_ms=1_000_000, rank=1),
+        Insight(
+            kind="quote",
+            text="we need better tools for everyone today now",
+            start_ms=1_000_000,
+            rank=2,
+        ),
+    ]
+    extract._refine_quote_timestamps(items, words)
+    assert items[0].start_ms == expected_fallback
+    assert items[1].start_ms == 1_000_000 + distance
+
+
+@pytest.mark.parametrize("invalid_start", [None, "unknown"])
+@pytest.mark.parametrize("start_ms", [1_000_000, None])
+@pytest.mark.parametrize("prefix_length", [4, 8])
+def test_refine_quote_timestamps_handles_missing_match_timestamps(
+    invalid_start: str | None,
+    start_ms: int | None,
+    prefix_length: int,
+) -> None:
+    text = "we need better tools for everyone today now"
+    phrase = text.split()[:prefix_length]
+    words = [
+        {"text": word, "start": start} for start in (invalid_start, 1_000_200) for word in phrase
+    ]
+    item = Insight(kind="quote", text=text, start_ms=start_ms, rank=1)
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == (None if start_ms is None else 1_000_200)
+
+
+def test_refine_quote_timestamps_uses_fallback_without_usable_eight_token_match() -> None:
+    text = "we need better tools for everyone today now"
+    words = [{"text": word} for word in text.split()]
+    words += [
+        {"text": word, "start": 1_000_200}
+        for word in ["we", "need", "better", "tools", "already", "exist"]
+    ]
+    item = Insight(kind="quote", text=text, start_ms=1_000_000, rank=1)
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == 1_000_200
+
+
+def test_refine_quote_timestamps_uses_original_word_start_inside_contraction() -> None:
+    words = [
+        {"text": "can't", "start": 1_000.9},
+        {"text": "do", "start": 1_100},
+        {"text": "this", "start": 1_200},
+        {"text": "today", "start": 1_300},
+    ]
+    item = Insight(kind="quote", text="t do this today", start_ms=900, rank=1)
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == 1_000
+
+
+@pytest.mark.parametrize("text", ["", "...", "we need better", "unmatched text stays unchanged"])
+def test_refine_quote_timestamps_preserves_unmatched_or_short_quotes(text: str) -> None:
+    words = [{"text": word, "start": 1_000} for word in ["we", "need", "better", "tools"]]
+    item = Insight(kind="quote", text=text, start_ms=900, rank=1)
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == 900
+
+
+@pytest.mark.parametrize("kind", ["insight", "spicy_take"])
+def test_refine_quote_timestamps_preserves_matching_non_quotes(kind: str) -> None:
+    text = "we need better tools"
+    words = [{"text": word, "start": 1_000} for word in text.split()]
+    item = Insight(kind=kind, text=text, start_ms=900, rank=1)
+    extract._refine_quote_timestamps([item], words)
+    assert item.start_ms == 900
+
+
+def test_refine_quote_timestamps_leaves_start_when_no_match() -> None:
     words = [{"text": "unrelated", "start": 5_000}, {"text": "words", "start": 5_200}]
     items = [
         Insight(kind="quote", text="completely different content", start_ms=12_345, rank=1),
@@ -170,8 +395,6 @@ def test_refine_quote_timestamps_leaves_start_when_no_match() -> None:
 
 
 def test_refine_quote_timestamps_no_words_is_noop() -> None:
-    from podsave.models import Insight
-
     items = [Insight(kind="quote", text="anything", start_ms=999, rank=1)]
     extract._refine_quote_timestamps(items, [])
     assert items[0].start_ms == 999
