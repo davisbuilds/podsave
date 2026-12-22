@@ -134,22 +134,6 @@ promises.
 
 Queue: ready (verified cfe29e9, 2026-12-16)
 
-### Quote timestamp snapping mismatches contractions and repeated phrases
-
-- **What**: `_refine_quote_timestamps` (`pipeline/extract.py:183-235`) splits the
-  quote into tokens but compares them against whole normalized transcript words,
-  so "don't" (normalized `"don t"`) never equals the quote token `"don"`. The
-  four-word fallback also takes the first match anywhere in the transcript and
-  ignores the model's `start_ms`.
-- **Why or evidence**: offline reproduction on 2026-12-16 at cfe29e9: "I don't
-  think scaling…" kept the coarse 590000 ms (true start 600200 ms), and a
-  paraphrased quote at about 50:00 snapped to 10300 ms.
-- **Next**: tokenize transcript words the same way as the quote, keeping a
-  token-to-word map; accept the match nearest the model timestamp and reject
-  fallback matches more than ±5 minutes away. Add both cases as red tests.
-
-Queue: ready (verified cfe29e9, 2026-12-16)
-
 ### Drain stops on unwrapped transcription and cache errors
 
 - **What**: `drain` continues only past a `PodsaveError` (`cli.py:430`). An
