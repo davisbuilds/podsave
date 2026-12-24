@@ -20,6 +20,10 @@ class TranscriptNotFoundError(PodsaveError):
     pass
 
 
+class TranscriptCacheError(PodsaveError):
+    pass
+
+
 class InvalidYouTubeURLError(PodsaveError):
     pass
 
@@ -41,6 +45,10 @@ class DownloadError(PodsaveError):
 
 
 class TranscriptionError(PodsaveError):
+    pass
+
+
+class NoteWriteError(PodsaveError):
     pass
 
 
