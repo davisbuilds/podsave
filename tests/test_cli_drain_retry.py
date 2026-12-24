@@ -5,6 +5,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import assemblyai as aai
+import httpx
 import pytest
 from typer.testing import CliRunner, Result
 
@@ -137,6 +139,87 @@ def test_drain_failure_leaves_entry_and_continues(
         "yt-dlp blew up",
     )
     assert (completed_record.url, completed_record.status) == (good.url, "complete")
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _run_bad_then_good_drain(
+    bad: VideoMeta,
+    good: VideoMeta,
+    vault: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    drain_flags: list[str],
+) -> tuple[str, str]:
+    queue_store.add(bad.url)
+    queue_store.add(good.url)
+    by_url = {bad.url: bad, good.url: good}
+    monkeypatch.setattr(download, "probe", lambda url: by_url[url])
+    monkeypatch.setattr(extract_mod, "extract", lambda *a, **kw: _fake_extraction())
+
+    result = runner.invoke(app, ["drain", *drain_flags])
+    assert result.exit_code == 0, result.output
+    _assert_drain_counts(result, drain_flags, succeeded=1, failed=1)
+    assert queue_store.list_all() == [bad.url]
+    assert len(list(vault.glob("*.md"))) == 1
+    failed_record, completed_record = log_store.read_all()
+    assert (failed_record.url, failed_record.status) == (bad.url, "failed")
+    assert (completed_record.url, completed_record.status) == (good.url, "complete")
+    assert failed_record.error is not None
+    progress = result.stderr if "--json" in drain_flags else result.stdout
+    return _flat(progress), failed_record.error
+
+
+def test_drain_transcription_transport_error_continues_queue(
+    podsave_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drain_flags: list[str]
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    bad = _meta("bbbbbbbbbb2")
+    good = _meta("gggggggggg1")
+    transcript_store.save(good.video_id, {"text": "cached"}, good)
+    audio = tmp_path / "audio.m4a"
+    audio.write_bytes(b"fake")
+    monkeypatch.setattr(download, "download_audio", lambda *args: audio)
+
+    class _UnreachableTranscriber:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            pass
+
+        def transcribe(self, audio_path: str) -> Any:
+            raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(aai, "Transcriber", _UnreachableTranscriber)
+
+    progress, error = _run_bad_then_good_drain(bad, good, vault, monkeypatch, drain_flags)
+    assert error.startswith("AssemblyAI request failed: connection refused\n")
+    assert "AssemblyAI request failed: connection refused" in progress
+    assert "Check network connectivity" in progress
+    assert "`podsave drain`" in progress
+    assert not audio.exists()
+    assert not transcript_store.has(bad.video_id)
+
+
+def test_drain_corrupt_cached_transcript_continues_queue(
+    podsave_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drain_flags: list[str]
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    bad = _meta("bbbbbbbbbb2")
+    good = _meta("gggggggggg1")
+    transcript_store.save(good.video_id, {"text": "cached"}, good)
+    bad_transcript, bad_meta = transcript_store.save(bad.video_id, {"text": "cached"}, bad)
+    bad_transcript.write_text('{"text": "trunc')
+
+    progress, error = _run_bad_then_good_drain(bad, good, vault, monkeypatch, drain_flags)
+    assert str(bad_transcript) in error
+    assert str(bad_meta) in error
+    assert f"cached transcript for video_id={bad.video_id} is unreadable" in progress
+    assert "re-transcribes" in progress
+    assert "AssemblyAI cost" in progress
 
 
 def test_drain_all_failed_exits_one_and_records_each_failure_once(
@@ -386,8 +469,44 @@ def test_note_write_failure_still_records_extraction_cost(
 
     result = runner.invoke(app, ["retry", meta.video_id])
     assert result.exit_code == 1, result.output
-    assert isinstance(result.exception, FileExistsError)
+    assert isinstance(result.exception, SystemExit)
+    stderr = _flat(result.stderr)
+    assert "error: could not write note to" in stderr
+    assert "Check [paths] vault in ~/.podsave/config.toml (or PODSAVE_VAULT_PATH)" in stderr
     (record,) = log_store.read_all()
     assert record.status == "failed"
+    assert record.error is not None
+    assert record.error.startswith(f"could not write note to {vault}: ")
     assert record.cost_usd == {"stt": 0.0, "extract": 0.0003}
     assert record.note_path is None
+
+
+def test_note_file_write_failure_surfaces_as_note_write_error(
+    podsave_home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runner.invoke(app, ["init", "--no-prompt"])
+    vault = tmp_path / "vault"
+    _seed_config(vault)
+    meta = _meta("cccccccccc3")
+    transcript_store.save(meta.video_id, {"text": "cached"}, meta)
+    monkeypatch.setattr(extract_mod, "extract", lambda *args, **kwargs: _fake_extraction())
+    real_write_text = Path.write_text
+
+    def _write_text(self: Path, *args: Any, **kwargs: Any) -> int:
+        if self.parent == vault:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", _write_text)
+
+    result = runner.invoke(app, ["retry", meta.video_id])
+    assert result.exit_code == 1, result.output
+    assert isinstance(result.exception, SystemExit)
+    assert list(vault.glob("*.md")) == []
+    (record,) = log_store.read_all()
+    assert record.status == "failed"
+    assert record.note_path is None
+    assert record.error is not None
+    assert record.error.startswith(f"could not write note to {vault}/")
+    assert "Permission denied" in record.error
+    assert "Check [paths] vault" in _flat(result.stderr)

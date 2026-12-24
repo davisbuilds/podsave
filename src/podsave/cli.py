@@ -17,7 +17,12 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from podsave.errors import EmptyExtractionError, PodsaveError, TranscriptNotFoundError
+from podsave.errors import (
+    EmptyExtractionError,
+    NoteWriteError,
+    PodsaveError,
+    TranscriptNotFoundError,
+)
 from podsave.models import CostEstimate, RunRecord, StageCost, VideoMeta
 from podsave.pipeline import download, extract, render, transcribe
 from podsave.search import filters as search_filters
@@ -45,7 +50,7 @@ err_console = Console(stderr=True)
 
 
 def _fail(message: str) -> None:
-    err_console.print(f"[red]error:[/red] {message}")
+    err_console.print(f"[red]error:[/red] {escape(message)}")
     raise typer.Exit(code=1)
 
 
@@ -248,6 +253,13 @@ def _process_url(
         _extract_and_render(record, meta, raw_transcript, cfg=cfg, console=console, focus=focus)
 
 
+def _note_write_error(path: Path, exc: OSError) -> NoteWriteError:
+    return NoteWriteError(
+        f"could not write note to {path}: {exc}\n"
+        "Check [paths] vault in ~/.podsave/config.toml (or PODSAVE_VAULT_PATH)."
+    )
+
+
 def _extract_and_render(
     record: RunRecord,
     meta: VideoMeta,
@@ -288,7 +300,10 @@ def _extract_and_render(
         raise EmptyExtractionError(f"extraction returned zero items for {meta.title}")
 
     vault = cfg.vault_path
-    vault.mkdir(parents=True, exist_ok=True)
+    try:
+        vault.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise _note_write_error(vault, exc) from exc
     base_name = filenames.safe_name(
         meta.channel, meta.title, published=meta.published, focus=extraction.focus
     )
@@ -302,7 +317,10 @@ def _extract_and_render(
         cost_usd=record.cost_usd,
         cost_estimate_partial=partial,
     )
-    note_path.write_text(body)
+    try:
+        note_path.write_text(body)
+    except OSError as exc:
+        raise _note_write_error(note_path, exc) from exc
     record.note_path = str(note_path)
     record.status = "complete"
     console.print(f"[green]note written[/green] → {note_path}")

@@ -134,19 +134,11 @@ promises.
 
 Queue: ready (verified cfe29e9, 2026-12-16)
 
-### Drain stops on unwrapped transcription and cache errors
+### Persist the AssemblyAI transcript id before polling
 
-- **What**: `drain` continues only past a `PodsaveError` (`cli.py:430`). An
-  `httpx` transport error during AssemblyAI polling, a corrupt cached transcript
-  JSON, or an `OSError` while writing the note escapes as a raw traceback and
-  abandons the rest of the queue.
-- **Why or evidence**: reproduced 2026-12-16 at cfe29e9 with fakes and a queue of
-  [bad, good]: both `httpx.ConnectError` and a truncated cached `<id>.json` exit 1,
-  leave both URLs queued and write 0 notes.
-- **Next**: wrap these at the transcribe, transcript-store and note-write
-  boundaries as `PodsaveError` subclasses with a recovery hint, without adding a
-  direct `httpx` dependency (catch broadly at the AssemblyAI boundary and re-raise
-  as `TranscriptionError`), and add the two drain regression tests. Persisting
-  the AssemblyAI transcript id is a separate change.
-
-Queue: ready (verified cfe29e9, 2026-12-16)
+- **What**: when polling fails after submission, or the transcript cache cannot
+  be written, podsave keeps no AssemblyAI transcript id, so the next run
+  re-submits the audio.
+- **Why or evidence**: split out of the drain error-wrapping fix (2026-12-24);
+  the first job may still complete and bill (hypothesis, unmeasured).
+- **Next**: store the id once AssemblyAI accepts the job and resume from it.

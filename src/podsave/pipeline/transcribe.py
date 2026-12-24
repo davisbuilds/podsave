@@ -16,7 +16,7 @@ def transcribe(audio_path: Path, api_key: str, *, console: Console | None = None
     """Send audio_path to AssemblyAI with speaker diarization and return the raw response dict.
 
     Blocks while the SDK polls for completion; a rich spinner shows activity.
-    Raises TranscriptionError if the API returns an error status.
+    Raises TranscriptionError if the API returns an error status or the request fails.
     """
     if not audio_path.exists():
         raise TranscriptionError(f"audio file not found: {audio_path}")
@@ -41,6 +41,12 @@ def transcribe(audio_path: Path, api_key: str, *, console: Console | None = None
                 f"AssemblyAI request failed: {exc}\n"
                 "Check the assemblyai key in ~/.podsave/config.toml "
                 "(or PODSAVE_ASSEMBLYAI_API_KEY)."
+            ) from exc
+        except Exception as exc:
+            raise TranscriptionError(
+                f"AssemblyAI request failed: {exc}\n"
+                "Check network connectivity, then run `podsave drain` or "
+                "`podsave save <url>` again."
             ) from exc
 
     if transcript.status == aai.TranscriptStatus.error:

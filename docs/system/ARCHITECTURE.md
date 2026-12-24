@@ -77,7 +77,7 @@ surface it as a clean exit-1.
 
 All user-facing errors are `PodsaveError` subclasses with actionable messages (name the file or command to fix the problem). `@handle_errors` on CLI commands converts them to `typer.Exit(1)` with a red `error:` prefix. Inside `drain`, the same errors are caught so the loop can continue.
 
-External exceptions (`subprocess.CalledProcessError`, `FileNotFoundError`, `assemblyai.types.TranscriptError`, raw `openai` errors) get wrapped at each pipeline boundary. Raw tracebacks should never reach end users.
+External exceptions (`subprocess.CalledProcessError`, `FileNotFoundError`, `assemblyai.types.TranscriptError` and any other AssemblyAI SDK or transport error, raw `openai` errors, cached-transcript read/parse/write errors, and `OSError`s while writing the note) get wrapped at each pipeline boundary. Raw tracebacks should never reach end users.
 
 ## Cost model
 
