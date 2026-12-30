@@ -67,3 +67,8 @@ def test_env_vars_override_file_values(podsave_home: Path, monkeypatch: pytest.M
     assert cfg.openai_api_key == "from-env"
     assert cfg.assemblyai_api_key == "from-env"
     assert cfg.extraction_model == "gpt-test"
+
+
+def test_every_test_is_isolated_from_the_default_state(tmp_path: Path) -> None:
+    assert paths.get_home().is_relative_to(tmp_path)
+    assert Path(paths.DEFAULT_VAULT).is_relative_to(tmp_path)

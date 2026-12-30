@@ -119,21 +119,6 @@ promises.
 - **Next**: try the checker against current code and assess actionable findings
   and maintenance cost before making it a gate.
 
-### Isolate every test from the default state directory
-
-- **What**: test isolation is opt-in (`podsave_home`).
-  `test_save_rejects_playlist_url_with_clean_error` runs without it and appends a
-  failed `RunRecord` to the default `~/.podsave/processed.jsonl` on every local
-  run.
-- **Why or evidence**: on 2026-12-16 at cfe29e9, a full-suite run with
-  `PODSAVE_HOME` set to an empty temporary directory left a
-  `playlist?list=PLabc123` failure record there.
-- **Next**: make `PODSAVE_HOME` and `PODSAVE_VAULT_PATH` isolation autouse in
-  `tests/conftest.py`, keep `podsave_home` returning the same path, and add a
-  guard test that `paths.get_home()` resolves under `tmp_path`.
-
-Queue: ready (verified cfe29e9, 2026-12-16)
-
 ### Persist the AssemblyAI transcript id before polling
 
 - **What**: when polling fails after submission, or the transcript cache cannot

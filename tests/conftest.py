@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
+
+from podsave.storage import paths
 
 
 @pytest.fixture(autouse=True)
@@ -19,9 +22,13 @@ def _disable_rich_color(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NO_COLOR", "1")
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def podsave_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Isolate podsave state to a temp dir for the duration of the test."""
     home = tmp_path / ".podsave"
+    for name in [name for name in os.environ if name.startswith("PODSAVE_")]:
+        if not name.startswith("PODSAVE_INTEGRATION"):
+            monkeypatch.delenv(name)
     monkeypatch.setenv("PODSAVE_HOME", str(home))
+    monkeypatch.setattr(paths, "DEFAULT_VAULT", str(tmp_path / "default-vault"))
     return home
