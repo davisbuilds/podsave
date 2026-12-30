@@ -4,6 +4,9 @@ import itertools
 import json
 import os
 import re
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -30,6 +33,7 @@ def test_signed_in_with_chatgpt_is_usable(codex_stub: CodexStub) -> None:
     [
         (SIGNED_OUT, "not signed in"),
         ({"stderr": "Logged in using an API key - sk-***\n"}, "not with ChatGPT"),
+        ({"stderr": "API key configured - x\nwarning: see chatgpt.com\n"}, "not with ChatGPT"),
         ({"sleep": 5}, "timed out"),
     ],
 )
@@ -138,6 +142,33 @@ def test_a_timeout_also_stops_what_a_launcher_started(
         except ProcessLookupError:
             return
         time.sleep(0.05)
+    pytest.fail("the launched process is still running")
+
+
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT, signal.SIGINT])
+def test_stopping_podsave_also_stops_codex(codex_stub: CodexStub, stop: signal.Signals) -> None:
+    codex_stub.script(exec={"sleep": 60, "in_child": True})
+    script = (
+        "from podsave.pipeline import codex; "
+        "codex.complete('p', system='s', schema={}, model='gpt-test')"
+    )
+    podsave = subprocess.Popen([sys.executable, "-c", script], stderr=subprocess.DEVNULL)
+    pid_file = codex_stub.directory / "worker.pid"
+    deadline = time.monotonic() + 15
+    while not (pid_file.exists() and pid_file.read_text()) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    worker = int(pid_file.read_text())
+    podsave.send_signal(stop)
+    assert podsave.wait(timeout=10) != 0
+    while time.monotonic() < deadline:
+        try:
+            os.kill(worker, 0)
+        except ProcessLookupError:
+            (call,) = codex_stub.calls("exec")
+            assert not Path(call["cwd"]).exists()
+            return
+        time.sleep(0.05)
+    os.kill(worker, signal.SIGKILL)
     pytest.fail("the launched process is still running")
 
 

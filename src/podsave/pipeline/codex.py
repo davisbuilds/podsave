@@ -17,6 +17,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,6 +32,7 @@ REPLY_TIMEOUT_SEC = 600
 _JOINER = "\u2060"
 _NOT_INSTALLED = "Codex CLI is not installed or not on PATH"
 _ENV_NAMES = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
+_STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT)
 _CONFIG = (
     "project_doc_max_bytes=0",
     "skills.include_instructions=false",
@@ -85,7 +87,7 @@ def access_problem(model: str) -> str | None:
         return "Codex CLI is not signed in"
     if status.returncode != 0:
         return f"Codex CLI could not report its sign-in: {report or status.returncode}"
-    if "chatgpt" not in report.lower():
+    if "logged in using chatgpt" not in report.lower():
         return "Codex CLI is signed in, but not with ChatGPT"
     supported = set(re.findall(r"--[\w-]+", usage.stdout))
     missing = [arg for arg in call_args if arg.startswith("--") and arg not in supported]
@@ -149,6 +151,30 @@ def _environment() -> dict[str, str]:
     return env
 
 
+@contextlib.contextmanager
+def _exit_on_stop_signals() -> Iterator[None]:
+    """Turn a signal that would end this process at once into an exit that cleans up first."""
+
+    def leave(signum: int, _frame: object) -> None:
+        raise SystemExit(128 + signum)
+
+    # WHY: a signal set to be ignored (nohup) or handled elsewhere keeps that meaning, and Python
+    # allows signal handlers only on the main thread.
+    on_main_thread = threading.current_thread() is threading.main_thread()
+    signals = [
+        signum
+        for signum in _STOP_SIGNALS
+        if on_main_thread and signal.getsignal(signum) is signal.SIG_DFL
+    ]
+    for signum in signals:
+        signal.signal(signum, leave)
+    try:
+        yield
+    finally:
+        for signum in signals:
+            signal.signal(signum, signal.SIG_DFL)
+
+
 def _run(
     args: list[str], cwd: Path, *, timeout: float, stdin: str = ""
 ) -> subprocess.CompletedProcess[str]:
@@ -156,6 +182,13 @@ def _run(
     if executable is None:
         raise CodexError(_NOT_INSTALLED)
     command = [str(Path(executable).absolute()), *args]
+    with _exit_on_stop_signals():
+        return _run_group(command, cwd, timeout=timeout, stdin=stdin)
+
+
+def _run_group(
+    command: list[str], cwd: Path, *, timeout: float, stdin: str
+) -> subprocess.CompletedProcess[str]:
     try:
         process = subprocess.Popen(
             command,
@@ -173,8 +206,9 @@ def _run(
         try:
             stdout, stderr = process.communicate(stdin, timeout=timeout)
         except BaseException as exc:
-            # WHY: `codex` can be a launcher script; stop the CLI it started as well.
-            with contextlib.suppress(ProcessLookupError):
+            # WHY: `codex` can be a launcher script; stop the CLI it started as well. macOS
+            # reports a permission error for a group whose last process has just exited.
+            with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(process.pid, signal.SIGKILL)
             if isinstance(exc, subprocess.TimeoutExpired):
                 raise CodexError(f"Codex CLI timed out after {timeout:g}s") from exc

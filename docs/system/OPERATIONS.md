@@ -65,8 +65,9 @@ API key:
 
 - `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in and the CLI
   supports the isolation described below and offers the configured model, and the API key
-  otherwise. A fallback to the paid key is printed with its reason. A Codex login kept in the system keyring instead of
-  Codex's default file counts as signed out.
+  otherwise. A fallback to the paid key is printed with its reason. A Codex login kept in
+  the system keyring instead of Codex's default file counts as signed out;
+  `codex login -c 'cli_auth_credentials_store="file"'` saves one to the file.
 - `subscription` never uses the API key.
 - `api_key` never runs Codex.
 
@@ -78,8 +79,10 @@ retried on the API key: fix the cause and run `retry`.
 On the subscription, podsave runs `codex exec` in an empty temporary directory with a
 read-only sandbox. Shell, file, browser, app and subagent tools, web search, skills, user
 config, project instructions and session history are off, and provider API keys are left
-out of its environment. Codex still offers the model a JavaScript scratchpad, held to the
-same sandbox, and still adds a global `AGENTS.md` from `CODEX_HOME`, which can influence
+out of its environment. Codex still offers the model a few built-in tools, including a
+JavaScript scratchpad with no file access and a patch tool. The sandbox blocks the patch
+tool's writes, but its error can confirm whether a file contains a line the model guesses.
+Codex also still adds a global `AGENTS.md` from `CODEX_HOME`, which can influence
 the wording of a note.
 
 The call uses the plan's limits, and the ChatGPT account's own data and training settings
