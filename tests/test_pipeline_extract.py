@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import json
 from datetime import date
 from typing import Any
 
 import pytest
+from codex_stub import SIGNED_IN, CodexStub, answer, events
 
+from podsave.errors import ConfigInvalidError
 from podsave.models import Insight, VideoMeta
 from podsave.pipeline import extract
+from podsave.storage.config import ExtractionSettings
+
+_API = extract.ExtractionAccess(api_key="k")
 
 
 def _meta() -> VideoMeta:
@@ -97,7 +103,7 @@ def test_extract_parses_openai_response(monkeypatch: pytest.MonkeyPatch, has_usa
     result = extract.extract(
         raw_transcript,
         _meta(),
-        api_key="sk-test",
+        access=extract.ExtractionAccess(api_key="sk-test"),
         model="gpt-5.4-mini",
     )
 
@@ -114,7 +120,7 @@ def test_extract_parses_openai_response(monkeypatch: pytest.MonkeyPatch, has_usa
 
 def test_extract_raises_on_empty_transcript() -> None:
     with pytest.raises(extract.ExtractionError):
-        extract.extract({}, _meta(), api_key="k", model="gpt-5.4-mini")
+        extract.extract({}, _meta(), access=_API, model="gpt-5.4-mini")
 
 
 def test_refine_quote_timestamps_snaps_to_word_start() -> None:
@@ -440,7 +446,7 @@ def test_extract_returns_speaker_map(monkeypatch: pytest.MonkeyPatch) -> None:
             )()
 
     monkeypatch.setattr(extract, "OpenAI", _FakeClient)
-    result = extract.extract(raw_transcript, _meta(), api_key="k", model="m")
+    result = extract.extract(raw_transcript, _meta(), access=_API, model="m")
 
     assert result.speakers == {"A": "Andrew Huberman", "B": "Lex (?)"}
     assert "C" not in result.speakers
@@ -494,7 +500,7 @@ def test_extract_appends_focus_addendum_to_system_prompt(
     captured = _install_fake_openai(monkeypatch, payload)
     raw = {"utterances": [{"speaker": "A", "start": 0, "text": "Hi."}]}
 
-    extract.extract(raw, _meta(), api_key="k", model="m", focus="career advice")
+    extract.extract(raw, _meta(), access=_API, model="m", focus="career advice")
 
     system_msg = captured["messages"][0]["content"]
     assert "career advice" in system_msg
@@ -508,7 +514,7 @@ def test_extract_omits_focus_addendum_when_none(monkeypatch: pytest.MonkeyPatch)
     captured = _install_fake_openai(monkeypatch, payload)
     raw = {"utterances": [{"speaker": "A", "start": 0, "text": "Hi."}]}
 
-    extract.extract(raw, _meta(), api_key="k", model="m")
+    extract.extract(raw, _meta(), access=_API, model="m")
 
     system_msg = captured["messages"][0]["content"]
     assert "focus this extraction on" not in system_msg.lower()
@@ -521,10 +527,10 @@ def test_extract_records_focus_on_result(monkeypatch: pytest.MonkeyPatch) -> Non
     _install_fake_openai(monkeypatch, payload)
     raw = {"utterances": [{"speaker": "A", "start": 0, "text": "Hi."}]}
 
-    result = extract.extract(raw, _meta(), api_key="k", model="m", focus="career advice")
+    result = extract.extract(raw, _meta(), access=_API, model="m", focus="career advice")
     assert result.focus == "career advice"
 
-    result_unfocused = extract.extract(raw, _meta(), api_key="k", model="m")
+    result_unfocused = extract.extract(raw, _meta(), access=_API, model="m")
     assert result_unfocused.focus is None
 
 
@@ -535,7 +541,7 @@ def test_extract_returns_empty_items_when_focus_unmatched(
     _install_fake_openai(monkeypatch, payload)
     raw = {"utterances": [{"speaker": "A", "start": 0, "text": "Hi."}]}
 
-    result = extract.extract(raw, _meta(), api_key="k", model="m", focus="quantum biology")
+    result = extract.extract(raw, _meta(), access=_API, model="m", focus="quantum biology")
     assert result.items == []
     assert result.focus == "quantum biology"
 
@@ -572,4 +578,120 @@ def test_extract_rejects_unknown_kind(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(extract, "OpenAI", _FakeClient)
     with pytest.raises(extract.ExtractionError):
-        extract.extract(raw_transcript, _meta(), api_key="k", model="m")
+        extract.extract(raw_transcript, _meta(), access=_API, model="m")
+
+
+def _settings(auth: str, api_key: str | None) -> ExtractionSettings:
+    return ExtractionSettings(
+        openai_api_key=api_key, extraction_auth=auth, extraction_model="gpt-test"
+    )
+
+
+@pytest.mark.parametrize("api_key", ["sk-test", None])
+@pytest.mark.parametrize("auth", ["auto", "subscription"])
+def test_signed_in_codex_is_used_before_the_api_key(
+    auth: str, api_key: str | None, codex_stub: CodexStub
+) -> None:
+    codex_stub.script(login=SIGNED_IN)
+    access = extract.resolve_access(_settings(auth, api_key))
+    assert access.api_key is None
+    assert access.fallback_reason is None
+
+
+def test_auto_falls_back_to_the_api_key_and_says_why(codex_stub: CodexStub) -> None:
+    access = extract.resolve_access(_settings("auto", "sk-test"))
+    assert access.api_key == "sk-test"
+    assert "not signed in" in (access.fallback_reason or "")
+
+
+def test_api_key_auth_never_consults_codex(codex_stub: CodexStub) -> None:
+    codex_stub.script(login=SIGNED_IN)
+    access = extract.resolve_access(_settings("api_key", "sk-test"))
+    assert access == extract.ExtractionAccess(api_key="sk-test")
+    assert codex_stub.calls("login") == []
+
+
+@pytest.mark.parametrize(("auth", "api_key"), [("auto", None), ("subscription", "sk-test")])
+def test_no_usable_access_names_the_ways_forward(
+    auth: str, api_key: str | None, codex_stub: CodexStub
+) -> None:
+    with pytest.raises(ConfigInvalidError) as caught:
+        extract.resolve_access(_settings(auth, api_key))
+    message = str(caught.value)
+    assert "not signed in" in message
+    assert "codex login" in message
+    assert "openai" in message
+
+
+def test_extract_on_a_subscription_matches_the_api_result(codex_stub: CodexStub) -> None:
+    payload = {
+        "items": [
+            {
+                "kind": "quote",
+                "text": "Exact words.",
+                "speaker": "A",
+                "start_ms": 500,
+                "context": None,
+                "rank": 2,
+            },
+            {
+                "kind": "insight",
+                "text": "A thing.",
+                "speaker": None,
+                "start_ms": None,
+                "context": "Matters.",
+                "rank": 1,
+            },
+        ],
+        "speakers": [{"label": "A", "name": "Ada", "confidence": "low"}],
+    }
+    codex_stub.script(exec=answer(json.dumps(payload)))
+    result = extract.extract(
+        {"utterances": [{"speaker": "A", "start": 0, "text": "Hello."}]},
+        _meta(),
+        access=extract.ExtractionAccess(),
+        model="gpt-test",
+        focus="careers",
+    )
+    assert [item.kind for item in result.items] == ["insight", "quote"]
+    assert result.speakers == {"A": "Ada (?)"}
+    assert result.focus == "careers"
+    assert (result.model, result.input_tokens, result.output_tokens) == ("gpt-test", 900, 80)
+
+    (call,) = codex_stub.calls("exec")
+    assert "[A @ 0s] Hello." in call["stdin"]
+    assert "**careers**" in call["instructions"]
+    schema = json.loads(call["schema"])
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["items", "speakers"]
+    assert schema["$defs"]["_ExtractedItem"]["required"] == [
+        "kind",
+        "text",
+        "speaker",
+        "start_ms",
+        "context",
+        "rank",
+    ]
+
+
+def test_malformed_subscription_reply_keeps_its_usage(codex_stub: CodexStub) -> None:
+    codex_stub.script(exec=answer('{"items": "none"}'))
+    with pytest.raises(extract.ExtractionError, match="did not match") as caught:
+        extract.extract(
+            {"text": "Hello."}, _meta(), access=extract.ExtractionAccess(), model="gpt-test"
+        )
+    assert caught.value.usage is not None
+    assert caught.value.usage.input_tokens == 900
+
+
+def test_failed_subscription_call_explains_how_to_switch(codex_stub: CodexStub) -> None:
+    failure = {"type": "turn.failed", "error": {"message": "model is not supported"}}
+    codex_stub.script(exec=events(failure, code=1))
+    with pytest.raises(extract.ExtractionError) as caught:
+        extract.extract(
+            {"text": "Hello."}, _meta(), access=extract.ExtractionAccess(), model="gpt-test"
+        )
+    message = str(caught.value)
+    assert "model is not supported" in message
+    assert "gpt-test" in message
+    assert 'auth = "api_key"' in message

@@ -14,7 +14,7 @@ instead of overwriting the prior one.
 
 ## Agent Setup
 
-New here? Paste the prompt below into your coding agent (Claude Code, Codex, etc.) and it will install and verify the pipeline, then tell you exactly which API keys you need before processing a video.
+New here? Paste the prompt below into your coding agent (Claude Code, Codex, etc.) and it will install and verify the pipeline, then tell you exactly which accounts and API keys you need before processing a video.
 
 ```text
 Set up the `podsave` repo for me. It's a single-user CLI that turns a YouTube URL
@@ -30,9 +30,10 @@ Do this, in order:
 
 2. Understand config (don't run the interactive wizard with fake keys). Real runs
    read API keys + vault path from `~/.podsave/config.toml`, created by
-   `./podsave init`. Two keys are REQUIRED to process a video (both cost money):
-   - ASSEMBLYAI_API_KEY (diarized speech-to-text, ~$0.21/hr audio)
-   - OPENAI_API_KEY (structured extraction)
+   `./podsave init`. Two things are REQUIRED to process a video:
+   - An AssemblyAI API key (diarized speech-to-text, ~$0.21/hr audio)
+   - For structured extraction, either Codex CLI signed in with a ChatGPT plan
+     (`codex login`) or an OpenAI API key (paid per token)
    The Obsidian vault defaults to ~/obsd/Resources/Podsave/ and can be overridden in
    config.toml. Just report these — don't fabricate keys.
 
@@ -40,8 +41,8 @@ Do this, in order:
    `./podsave --help`. All should pass offline. If any fail, show me the error and
    stop.
 
-4. Report back: confirm tests + lint + help worked; list the two required API keys
-   and that I'll add them via `./podsave init`; and give me the first real command
+4. Report back: confirm tests + lint + help worked; list what a real run still needs
+   and that I'll add keys via `./podsave init`; and give me the first real command
    (`./podsave save --dry-run "<youtube-url>"` to preview cost, then
    `./podsave save "<youtube-url>"` to process for real).
 
@@ -55,7 +56,7 @@ Prefer to do it yourself? The manual steps are below.
 
 - Downloads YouTube audio with `yt-dlp`.
 - Sends audio to AssemblyAI for diarized speech-to-text.
-- Extracts structured insights with OpenAI.
+- Extracts structured insights with OpenAI, on a ChatGPT plan or an API key.
 - Writes Obsidian Markdown notes with timestamp-linked quotes.
 - Caches transcripts under `~/.podsave/transcripts/`.
 - Supports focused re-extraction from cached transcripts via `--focus`.
@@ -69,7 +70,8 @@ Requirements:
 - Python `3.14+`
 - `uv`
 - AssemblyAI API key for real transcription
-- OpenAI API key for real extraction
+- For real extraction, [Codex CLI](https://developers.openai.com/codex/cli) signed in with a
+  ChatGPT plan, or an OpenAI API key
 
 ```bash
 uv sync --extra dev
@@ -103,16 +105,19 @@ minutes or over 4 hours are refused; override with `--force`.
 
 `~/.podsave/` holds mutable state:
 
-- `config.toml` — API keys, vault path, extraction model
+- `config.toml` — API keys, vault path, extraction access and model
 - `queue.txt` — pending URLs
 - `transcripts/<video_id>.json` and `.meta.json` — STT cache
 - `processed.jsonl` — append-only run log with cost breakdown
 - `tmp/` — temporary audio files, cleaned after transcription
 
-Required keys for real processing:
+Real processing needs:
 
-- `ASSEMBLYAI_API_KEY` — diarized STT using `universal-3-pro`
-- `OPENAI_API_KEY` — structured extraction, `gpt-5.4-mini` by default
+- An AssemblyAI API key (`api_keys.assemblyai`) — diarized STT using `universal-3-pro`
+- Extraction access, `gpt-6.1-terra` by default. With `[extraction] auth = "auto"`, podsave
+  uses Codex CLI when it is signed in with ChatGPT, and the OpenAI API key
+  (`api_keys.openai`) otherwise. `subscription` or `api_key` selects one. See
+  [extraction access](docs/system/OPERATIONS.md#extraction-access).
 
 Vault output defaults to `~/obsd/Resources/Podsave/`. Override it in
 `~/.podsave/config.toml` under `[paths] vault = "..."`.
@@ -139,7 +144,8 @@ queue.txt      project symlink to ~/.podsave/queue.txt after init
 
 ## Current Boundaries
 
-- Real `save`, `drain`, and `retry` processing requires paid API keys.
+- Real `save` and `drain` processing requires a paid AssemblyAI key; extraction runs on a
+  ChatGPT plan or a paid OpenAI key.
 - Integration tests are opt-in with `PODSAVE_INTEGRATION=1`.
 - Playlist expansion is intentionally rejected.
 - Video duration guardrails are enforced unless `--force` is provided.

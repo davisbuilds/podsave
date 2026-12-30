@@ -23,7 +23,7 @@ class VideoMeta(BaseModel):
 class StageCost(BaseModel):
     """Estimate and provenance for one paid stage."""
 
-    status: Literal["estimated", "cached", "unknown_pricing", "unknown_usage"]
+    status: Literal["estimated", "cached", "subscription", "unknown_pricing", "unknown_usage"]
     usd: float | None = None
     model: str | None = None
     requested_model: str | None = None

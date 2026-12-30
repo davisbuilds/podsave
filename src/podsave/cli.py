@@ -112,7 +112,13 @@ def init(
     assemblyai_key: str | None = None
     if interactive:
         openai_key = (
-            typer.prompt("OpenAI API key", hide_input=True, default="", show_default=False) or None
+            typer.prompt(
+                "OpenAI API key (leave empty to use a ChatGPT plan through Codex)",
+                hide_input=True,
+                default="",
+                show_default=False,
+            )
+            or None
         )
         assemblyai_key = (
             typer.prompt("AssemblyAI API key", hide_input=True, default="", show_default=False)
@@ -180,11 +186,25 @@ def save(
     """Process a single YouTube URL (use --dry-run to preview cost only)."""
     if dry_run:
         meta = download.probe(url)
-        model = config_store.preview_extraction_model()
-        _render_preview(meta, cost_utils.estimate(meta.duration_sec, model))
+        settings = config_store.preview_extraction_settings()
+        _render_preview(
+            meta,
+            cost_utils.estimate(
+                meta.duration_sec,
+                settings.extraction_model,
+                subscription=_previews_subscription(settings),
+            ),
+        )
         return
 
     _process_url(url, force=force, console=Console(), focus=focus)
+
+
+def _previews_subscription(settings: config_store.ExtractionSettings) -> bool:
+    try:
+        return extract.resolve_access(settings).api_key is None
+    except config_store.ConfigInvalidError:
+        return False
 
 
 @contextlib.contextmanager
@@ -223,6 +243,7 @@ def _process_url(
         _record_metadata(record, meta)
         download.check_duration(meta, force=force)
         cfg = config_store.load_config()
+        access = extract.resolve_access(cfg)
 
         if transcript_store.has(meta.video_id):
             record.record_cost("stt", StageCost(status="cached", usd=0.0))
@@ -250,7 +271,9 @@ def _process_url(
             console.print(f"[green]metadata saved[/green]  → {mp}")
 
         raw_transcript, _ = transcript_store.load(meta.video_id)
-        _extract_and_render(record, meta, raw_transcript, cfg=cfg, console=console, focus=focus)
+        _extract_and_render(
+            record, meta, raw_transcript, cfg=cfg, access=access, console=console, focus=focus
+        )
 
 
 def _note_write_error(path: Path, exc: OSError) -> NoteWriteError:
@@ -266,30 +289,38 @@ def _extract_and_render(
     raw_transcript: dict[str, Any],
     *,
     cfg: config_store.Config,
+    access: extract.ExtractionAccess,
     console: Console,
     focus: str | None = None,
 ) -> None:
     """Extract insights and write the note while retaining stage costs on failure."""
     record.transcript_path = str(paths.transcripts_dir() / f"{meta.video_id}.json")
     record.focus = (focus.strip() or None) if focus else None
-    record.record_cost("extract", cost_utils.extraction_cost(cfg.extraction_model))
-    with console.status(f"[cyan]extracting[/cyan] top insights via {cfg.extraction_model}…"):
+    on_subscription = access.api_key is None
+    price = cost_utils.subscription_cost if on_subscription else cost_utils.extraction_cost
+    if access.fallback_reason:
+        console.print(
+            f"[yellow]using the OpenAI API key[/yellow] — {escape(access.fallback_reason)}"
+        )
+    record.record_cost("extract", price(cfg.extraction_model))
+    source = "ChatGPT subscription" if on_subscription else "OpenAI API"
+    with console.status(
+        f"[cyan]extracting[/cyan] top insights via {cfg.extraction_model} ({source})…"
+    ):
         try:
             extraction = extract.extract(
                 raw_transcript,
                 meta,
-                api_key=cfg.openai_api_key,
+                access=access,
                 model=cfg.extraction_model,
                 focus=record.focus,
             )
         except extract.ExtractionError as exc:
-            record.record_cost(
-                "extract", cost_utils.extraction_cost(cfg.extraction_model, exc.usage)
-            )
+            record.record_cost("extract", price(cfg.extraction_model, exc.usage))
             raise
-    record.record_cost("extract", cost_utils.extraction_cost(cfg.extraction_model, extraction))
+    record.record_cost("extract", price(cfg.extraction_model, extraction))
     record.focus = extraction.focus
-    console.print(f"[green]extracted[/green] {len(extraction.items)} item(s)")
+    console.print(f"[green]extracted[/green] {len(extraction.items)} item(s) via {source}")
 
     if not extraction.items:
         if extraction.focus:
@@ -354,6 +385,8 @@ def _render_preview(meta: VideoMeta, estimate: CostEstimate) -> None:
     )
     extraction_model = escape(extraction.requested_model or "")
     extraction_amount = f"${extraction.usd:.2f}" if extraction.usd is not None else "unknown price"
+    if extraction.status == "subscription":
+        extraction_amount = "subscription"
     cost_table.add_row(
         "OpenAI extract",
         extraction_amount,
@@ -541,6 +574,10 @@ def _config_sanity() -> list[tuple[str, str]]:
     except PodsaveError as exc:
         issues.append(("invalid", str(exc)))
         return issues
+    try:
+        extract.resolve_access(cfg)
+    except PodsaveError as exc:
+        issues.append(("extraction", escape(str(exc))))
     if not cfg.vault_path.exists():
         issues.append(
             (
@@ -624,8 +661,11 @@ def retry(
         _record_metadata(record, meta)
         record.record_cost("stt", StageCost(status="cached", usd=0.0))
         cfg = config_store.load_config()
+        access = extract.resolve_access(cfg)
         console.print(f"[yellow]retrying[/yellow] {video_id} from cached transcript")
-        _extract_and_render(record, meta, raw_transcript, cfg=cfg, console=console, focus=focus)
+        _extract_and_render(
+            record, meta, raw_transcript, cfg=cfg, access=access, console=console, focus=focus
+        )
 
 
 @app.command()

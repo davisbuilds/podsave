@@ -3,22 +3,28 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel
 
 from podsave.errors import ConfigInvalidError, ConfigMissingError
 from podsave.storage import paths
 
-DEFAULT_EXTRACTION_MODEL = "gpt-5.4-mini"
+DEFAULT_EXTRACTION_MODEL = "gpt-6.1-terra"
 PLACEHOLDER = "REPLACE_ME"
 
+ExtractionAuth = Literal["auto", "api_key", "subscription"]
 
-class Config(BaseModel):
-    openai_api_key: str
+
+class ExtractionSettings(BaseModel):
+    openai_api_key: str | None
+    extraction_auth: ExtractionAuth
+    extraction_model: str
+
+
+class Config(ExtractionSettings):
     assemblyai_api_key: str
     vault_path: Path
-    extraction_model: str = DEFAULT_EXTRACTION_MODEL
 
 
 def write_skeleton(
@@ -26,7 +32,6 @@ def write_skeleton(
     openai_api_key: str | None = None,
     assemblyai_api_key: str | None = None,
     vault_path: str | None = None,
-    extraction_model: str = DEFAULT_EXTRACTION_MODEL,
     overwrite: bool = False,
 ) -> Path:
     """Write a config.toml skeleton at the configured home directory.
@@ -42,6 +47,7 @@ def write_skeleton(
 
     body = (
         "# podsave config — edit api keys before running.\n"
+        "# openai is only needed when extraction does not run on a ChatGPT plan through Codex.\n"
         "\n"
         "[api_keys]\n"
         f'openai = "{openai_api_key or PLACEHOLDER}"\n'
@@ -51,7 +57,8 @@ def write_skeleton(
         f'vault = "{vault_path or paths.DEFAULT_VAULT}"\n'
         "\n"
         "[extraction]\n"
-        f'model = "{extraction_model}"\n'
+        'auth = "auto"\n'
+        f'# model = "{DEFAULT_EXTRACTION_MODEL}"\n'
     )
     target.write_text(body)
     return target
@@ -61,7 +68,8 @@ def load_config() -> Config:
     """Load and validate config from ~/.podsave/config.toml.
 
     Environment variables (PODSAVE_OPENAI_API_KEY, PODSAVE_ASSEMBLYAI_API_KEY,
-    PODSAVE_VAULT_PATH, PODSAVE_EXTRACTION_MODEL) override values from the file.
+    PODSAVE_VAULT_PATH, PODSAVE_EXTRACTION_AUTH, PODSAVE_EXTRACTION_MODEL) override
+    values from the file.
     """
     cfg_path = paths.config_path()
     if not cfg_path.exists():
@@ -73,12 +81,12 @@ def load_config() -> Config:
     api_keys = raw.get("api_keys", {})
     paths_section = raw.get("paths", {})
 
-    openai_key = os.environ.get("PODSAVE_OPENAI_API_KEY", api_keys.get("openai", ""))
+    extraction = _extraction_settings(raw)
     assemblyai_key = os.environ.get("PODSAVE_ASSEMBLYAI_API_KEY", api_keys.get("assemblyai", ""))
     vault = os.environ.get("PODSAVE_VAULT_PATH", paths_section.get("vault", paths.DEFAULT_VAULT))
 
     missing: list[str] = []
-    if not openai_key or openai_key == PLACEHOLDER:
+    if extraction.extraction_auth == "api_key" and extraction.openai_api_key is None:
         missing.append("openai")
     if not assemblyai_key or assemblyai_key == PLACEHOLDER:
         missing.append("assemblyai")
@@ -90,10 +98,9 @@ def load_config() -> Config:
         )
 
     return Config(
-        openai_api_key=openai_key,
+        **extraction.model_dump(),
         assemblyai_api_key=assemblyai_key,
         vault_path=Path(vault).expanduser(),
-        extraction_model=_extraction_model(raw),
     )
 
 
@@ -106,14 +113,25 @@ def _read_config() -> dict[str, Any]:
         raise ConfigInvalidError(f"invalid config at {paths.config_path()}: {exc}") from exc
 
 
-def _extraction_model(raw: dict[str, Any]) -> str:
+def _extraction_settings(raw: dict[str, Any]) -> ExtractionSettings:
+    section = raw.get("extraction", {})
     model = os.environ.get(
-        "PODSAVE_EXTRACTION_MODEL", raw.get("extraction", {}).get("model", DEFAULT_EXTRACTION_MODEL)
+        "PODSAVE_EXTRACTION_MODEL", section.get("model", DEFAULT_EXTRACTION_MODEL)
     )
     if not isinstance(model, str) or not model.strip():
         raise ConfigInvalidError("extraction model must be a nonempty string")
-    return model
+    auth = os.environ.get("PODSAVE_EXTRACTION_AUTH", section.get("auth", "auto"))
+    if auth not in get_args(ExtractionAuth):
+        raise ConfigInvalidError(
+            f"extraction auth must be one of {', '.join(get_args(ExtractionAuth))}; got {auth!r}"
+        )
+    key = os.environ.get("PODSAVE_OPENAI_API_KEY", raw.get("api_keys", {}).get("openai", ""))
+    return ExtractionSettings(
+        openai_api_key=key if key and key != PLACEHOLDER else None,
+        extraction_auth=auth,
+        extraction_model=model,
+    )
 
 
-def preview_extraction_model() -> str:
-    return _extraction_model(_read_config())
+def preview_extraction_settings() -> ExtractionSettings:
+    return _extraction_settings(_read_config())

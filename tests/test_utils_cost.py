@@ -8,7 +8,7 @@ def test_zero_duration_is_zero_cost() -> None:
     est = cost_utils.estimate(0)
     assert est.stt.usd == 0
     assert est.extraction.input_tokens == 0
-    assert est.extraction.usd == 0.0022
+    assert est.extraction.usd == 0.0025
 
 
 def test_one_hour_matches_expected_rate() -> None:
@@ -39,3 +39,22 @@ def test_format_duration_under_hour() -> None:
 def test_format_duration_over_hour() -> None:
     assert cost_utils.format_duration(3600) == "1h 00m 00s"
     assert cost_utils.format_duration(7980) == "2h 13m 00s"
+
+
+def test_default_model_has_a_published_rate() -> None:
+    est = cost_utils.estimate(3600)
+    assert est.extraction.model == "gpt-6.1-terra"
+    assert est.extraction.usd == 0.0145
+
+
+def test_large_terra_prompts_use_published_long_context_rates() -> None:
+    usage = ExtractionUsage(model="gpt-6.1-terra", input_tokens=280_000, output_tokens=1000)
+    assert cost_utils.extraction_cost("gpt-6.1-terra", usage).usd == 0.5675
+
+
+def test_subscription_extraction_costs_nothing_and_keeps_its_usage() -> None:
+    usage = ExtractionUsage(model="unlisted-model", input_tokens=900, output_tokens=80)
+    cost = cost_utils.subscription_cost("unlisted-model", usage)
+    assert (cost.status, cost.usd) == ("subscription", 0.0)
+    assert (cost.model, cost.input_tokens, cost.output_tokens) == ("unlisted-model", 900, 80)
+    assert cost.rates_usd == {}

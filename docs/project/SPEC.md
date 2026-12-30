@@ -40,7 +40,7 @@ One machine, one user, no server. All state is plain files on disk. External API
 
 ```
 $ podsave init
-# prompts for OpenAI and AssemblyAI keys
+# prompts for OpenAI (optional with a ChatGPT plan) and AssemblyAI keys
 
 $ podsave save --dry-run https://youtube.com/watch?v=xxx
 # prints metadata + estimated cost, no spend

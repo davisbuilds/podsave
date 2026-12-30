@@ -10,8 +10,10 @@ from podsave.storage.config import DEFAULT_EXTRACTION_MODEL
 ASSEMBLYAI_MODEL = "universal-3-pro"
 ASSEMBLYAI_PER_HOUR_USD = 0.21
 _ASSEMBLYAI_RATE_SOURCE = "https://www.assemblyai.com/blog/introducing-universal-3-pro"
-_OPENAI_RATE_AS_OF = date(2026, 12, 10)
+_OPENAI_RATE_AS_OF = date(2026, 12, 30)
+_LONG_CONTEXT_FAMILIES = {"gpt-5.4", "gpt-6.1-terra"}
 _OPENAI_RATES = {
+    "gpt-6.1-terra": ("gpt-6.1-terra", 1.00, 5.00),
     "gpt-5.4-mini": ("gpt-5.4-mini", 0.75, 4.50),
     "gpt-5.4-mini-2026-03-17": ("gpt-5.4-mini", 0.75, 4.50),
     "gpt-5.4": ("gpt-5.4", 2.50, 15.00),
@@ -54,7 +56,7 @@ def extraction_cost(requested_model: str, usage: ExtractionUsage | None = None) 
         return cost
 
     family, input_rate, output_rate = rate
-    if family == "gpt-5.4" and cost.input_tokens is not None and cost.input_tokens > 272_000:
+    if family in _LONG_CONTEXT_FAMILIES and (cost.input_tokens or 0) > 272_000:
         input_rate *= 2
         output_rate *= 1.5
     cost.rates_usd = {"input_per_million": input_rate, "output_per_million": output_rate}
@@ -68,18 +70,26 @@ def extraction_cost(requested_model: str, usage: ExtractionUsage | None = None) 
     return cost
 
 
-def estimate(duration_sec: int, model: str = DEFAULT_EXTRACTION_MODEL) -> CostEstimate:
-    return CostEstimate(
-        stt=stt_cost(duration_sec),
-        extraction=extraction_cost(
-            model,
-            ExtractionUsage(
-                model=model,
-                input_tokens=int(duration_sec / 60 * TOKENS_PER_MINUTE_AUDIO),
-                output_tokens=OUTPUT_TOKENS_PER_RUN,
-            ),
-        ),
+def subscription_cost(requested_model: str, usage: ExtractionUsage | None = None) -> StageCost:
+    """Extraction on a ChatGPT plan: it uses plan limits and adds no per-token charge."""
+    cost = StageCost(status="subscription", usd=0.0, requested_model=requested_model)
+    if usage is not None:
+        cost.model = usage.model
+        cost.input_tokens = usage.input_tokens
+        cost.output_tokens = usage.output_tokens
+    return cost
+
+
+def estimate(
+    duration_sec: int, model: str = DEFAULT_EXTRACTION_MODEL, *, subscription: bool = False
+) -> CostEstimate:
+    usage = ExtractionUsage(
+        model=model,
+        input_tokens=int(duration_sec / 60 * TOKENS_PER_MINUTE_AUDIO),
+        output_tokens=OUTPUT_TOKENS_PER_RUN,
     )
+    price = subscription_cost if subscription else extraction_cost
+    return CostEstimate(stt=stt_cost(duration_sec), extraction=price(model, usage))
 
 
 def format_duration(seconds: int) -> str:

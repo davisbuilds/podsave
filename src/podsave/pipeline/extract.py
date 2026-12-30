@@ -3,15 +3,24 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from openai import ContentFilterFinishReasonError, LengthFinishReasonError, OpenAI
+from openai import (
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+    OpenAI,
+    pydantic_function_tool,
+)
 from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
-from podsave.errors import PodsaveError
+from podsave.errors import ConfigInvalidError, PodsaveError
 from podsave.models import ExtractionResult, ExtractionUsage, Insight, VideoMeta
+from podsave.pipeline import codex
+from podsave.storage import paths
+from podsave.storage.config import ExtractionSettings
 
 PROMPT_VERSION = "v2"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "extract_v2.md"
@@ -41,6 +50,30 @@ class _SpeakerLabel(BaseModel):
 class _ExtractionPayload(BaseModel):
     items: list[_ExtractedItem]
     speakers: list[_SpeakerLabel] = []
+
+
+@dataclass(frozen=True)
+class ExtractionAccess:
+    """How extraction reaches OpenAI: an API key, or a ChatGPT plan when there is none."""
+
+    api_key: str | None = None
+    fallback_reason: str | None = None
+
+
+def resolve_access(settings: ExtractionSettings) -> ExtractionAccess:
+    """Pick the ChatGPT plan or the API key once, before any paid work starts."""
+    if settings.extraction_auth == "api_key":
+        return ExtractionAccess(api_key=settings.openai_api_key)
+    problem = codex.sign_in_problem()
+    if problem is None:
+        return ExtractionAccess()
+    if settings.extraction_auth == "auto" and settings.openai_api_key:
+        return ExtractionAccess(api_key=settings.openai_api_key, fallback_reason=problem)
+    raise ConfigInvalidError(
+        f"no way to run extraction: {problem}\n"
+        "Install Codex CLI and run `codex login` with a ChatGPT plan, or set the openai key in "
+        f'{paths.config_path()} with [extraction] auth = "auto" or "api_key"'
+    )
 
 
 class ExtractionError(PodsaveError):
@@ -84,18 +117,17 @@ def extract(
     raw_transcript: dict[str, Any],
     meta: VideoMeta,
     *,
-    api_key: str,
+    access: ExtractionAccess,
     model: str,
     focus: str | None = None,
 ) -> ExtractionResult:
-    """Call OpenAI with the extraction prompt and the formatted transcript.
+    """Send the extraction prompt and the formatted transcript over the resolved access.
 
     When `focus` is set (non-empty), the system prompt is extended with a focus
     addendum and the value is recorded on the result. Returns an ExtractionResult.
     Zero items is a valid response (the CLI handles refusal). Raises ExtractionError
     on API/parse failure only.
     """
-    client = OpenAI(api_key=api_key)
     utterances_text = _format_utterances(raw_transcript)
     if not utterances_text:
         raise ExtractionError(
@@ -114,11 +146,63 @@ def extract(
         f"{utterances_text}"
     )
 
+    system = _system_prompt(focus_value)
+    if access.api_key is None:
+        payload, usage = _ask_codex(system, user_message, model=model)
+    else:
+        payload, usage = _ask_api(system, user_message, api_key=access.api_key, model=model)
+
+    try:
+        items = [_to_insight(item) for item in payload.items]
+    except (ExtractionError, ValidationError) as exc:
+        raise ExtractionError(str(exc), usage=usage) from exc
+    items.sort(key=lambda i: i.rank)
+    _refine_quote_timestamps(items, raw_transcript.get("words") or [])
+    speakers = _project_speakers(payload.speakers)
+
+    return ExtractionResult(
+        items=items,
+        model=usage.model,
+        prompt_version=PROMPT_VERSION,
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        speakers=speakers,
+        focus=focus_value,
+    )
+
+
+def _ask_codex(
+    system: str, user_message: str, *, model: str
+) -> tuple[_ExtractionPayload, ExtractionUsage]:
+    schema = pydantic_function_tool(_ExtractionPayload)["function"]["parameters"]
+    try:
+        reply = codex.complete(user_message, system=system, schema=schema, model=model)
+    except codex.CodexError as exc:
+        raise ExtractionError(
+            f"extraction on the ChatGPT subscription failed ({model}): {exc}\n"
+            f"Change [extraction] model in {paths.config_path()} if Codex does not offer it, "
+            'or set auth = "api_key" there to use the OpenAI API.'
+        ) from exc
+    usage = ExtractionUsage(
+        model=model, input_tokens=reply.input_tokens, output_tokens=reply.output_tokens
+    )
+    try:
+        return _ExtractionPayload.model_validate_json(reply.text), usage
+    except ValidationError as exc:
+        raise ExtractionError(
+            f"the reply from {model} did not match the extraction schema: {exc}", usage=usage
+        ) from exc
+
+
+def _ask_api(
+    system: str, user_message: str, *, api_key: str, model: str
+) -> tuple[_ExtractionPayload, ExtractionUsage]:
+    client = OpenAI(api_key=api_key)
     try:
         completion = client.chat.completions.parse(
             model=model,
             messages=[
-                {"role": "system", "content": _system_prompt(focus_value)},
+                {"role": "system", "content": system},
                 {"role": "user", "content": user_message},
             ],
             response_format=_ExtractionPayload,
@@ -138,24 +222,7 @@ def extract(
     payload = completion.choices[0].message.parsed if completion.choices else None
     if payload is None:
         raise ExtractionError("OpenAI returned no parsed payload", usage=usage)
-
-    try:
-        items = [_to_insight(item) for item in payload.items]
-    except (ExtractionError, ValidationError) as exc:
-        raise ExtractionError(str(exc), usage=usage) from exc
-    items.sort(key=lambda i: i.rank)
-    _refine_quote_timestamps(items, raw_transcript.get("words") or [])
-    speakers = _project_speakers(payload.speakers)
-
-    return ExtractionResult(
-        items=items,
-        model=usage.model,
-        prompt_version=PROMPT_VERSION,
-        input_tokens=usage.input_tokens,
-        output_tokens=usage.output_tokens,
-        speakers=speakers,
-        focus=focus_value,
-    )
+    return payload, usage
 
 
 def _completion_usage(completion: ChatCompletion) -> ExtractionUsage:
