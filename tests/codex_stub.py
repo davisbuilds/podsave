@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 _SCRIPT = """#!{python} -I
-import json, os, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
@@ -35,15 +35,34 @@ record = {{
 }}
 with (here / "calls.jsonl").open("a") as handle:
     handle.write(json.dumps(record) + "\\n")
+if reply.get("in_child"):
+    worker = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(20)"])
+    (here / "worker.pid").write_text(str(worker.pid))
 time.sleep(reply.get("sleep", 0))
 sys.stdout.write(reply.get("stdout", ""))
 sys.stderr.write(reply.get("stderr", ""))
 sys.exit(reply.get("code", 0))
 """
 
-CURRENT_HELP = {"stdout": "--ephemeral --ignore-user-config --output-schema --web-search"}
+_FLAGS = [
+    "--json",
+    "--ephemeral",
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--skip-git-repo-check",
+    "--sandbox",
+    "--web-search",
+    "--no-subagents",
+    "--color",
+    "--output-schema",
+    "--disable",
+]
 SIGNED_IN = {"stderr": "Logged in using ChatGPT\n"}
 SIGNED_OUT = {"stderr": "Not logged in\n", "code": 1}
+
+
+def help_without(*flags: str) -> dict[str, Any]:
+    return {"stdout": "\n".join(flag for flag in _FLAGS if flag not in flags)}
 
 
 def events(*items: dict[str, Any], code: int = 0) -> dict[str, Any]:
@@ -70,7 +89,7 @@ class CodexStub:
 
     def script(self, **scenario: dict[str, Any]) -> None:
         (self.directory / "scenario.json").write_text(
-            json.dumps({"help": CURRENT_HELP, **scenario})
+            json.dumps({"help": help_without(), "login": SIGNED_IN, **scenario})
         )
 
     def calls(self, command: str) -> list[dict[str, Any]]:

@@ -63,20 +63,27 @@ Environment overrides:
 Extraction can run on a ChatGPT plan through the signed-in Codex CLI, or on an OpenAI
 API key:
 
-- `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in and the CLI is
-  new enough for the isolation described below, and the API key otherwise. A fallback to the paid key is printed with its reason.
+- `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in and the CLI
+  supports the isolation described below, and the API key otherwise. A fallback to the
+  paid key is printed with its reason. A Codex login kept in the system keyring instead of
+  Codex's default file counts as signed out.
 - `subscription` never uses the API key.
 - `api_key` never runs Codex.
 
 Podsave settles this before it downloads or transcribes anything, so a missing sign-in
-does not cost a transcription. A subscription call that then fails is not retried on the
-API key: fix the cause and run `retry`.
+does not cost a transcription. It checks the ChatGPT sign-in again right before the call,
+so a login that changed meanwhile stops the run. A subscription call that fails is not
+retried on the API key: fix the cause and run `retry`.
 
 On the subscription, podsave runs `codex exec` in an empty temporary directory with a
-read-only sandbox. Tools, web search, user config, project instructions and session
-history are off, and provider API keys are left out of its environment. The call uses the
-plan's limits, and the ChatGPT account's own data and training settings apply to the
-transcript. Codex offers a smaller set of models than the API, so a pinned
+read-only sandbox. Shell, file, browser, app and subagent tools, web search, skills, user
+config, project instructions and session history are off, and provider API keys are left
+out of its environment. Codex still offers the model a JavaScript scratchpad, held to the
+same sandbox, and still adds a global `AGENTS.md` from `CODEX_HOME`, which can influence
+the wording of a note.
+
+The call uses the plan's limits, and the ChatGPT account's own data and training settings
+apply to the transcript. Codex offers a smaller set of models than the API, so a pinned
 `extraction.model` can fail there.
 
 ## Paid Pipeline Safety

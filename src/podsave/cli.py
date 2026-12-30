@@ -188,24 +188,28 @@ def save(
     if dry_run:
         meta = download.probe(url)
         settings = config_store.preview_extraction_settings()
+        subscription, problem = _preview_access(settings)
         _render_preview(
             meta,
             cost_utils.estimate(
                 meta.duration_sec,
                 settings.extraction_model,
-                subscription=_previews_subscription(settings),
+                subscription=subscription,
             ),
         )
+        if problem:
+            Console().print(f"[yellow]a real run would stop:[/yellow] {escape(problem)}")
         return
 
     _process_url(url, force=force, console=Console(), focus=focus)
 
 
-def _previews_subscription(settings: ExtractionSettings) -> bool:
+def _preview_access(settings: ExtractionSettings) -> tuple[bool, str | None]:
+    """Whether to preview plan usage, and what would stop a real run."""
     try:
-        return extract.resolve_access(settings).api_key is None
-    except ConfigInvalidError:
-        return False
+        return extract.resolve_access(settings).api_key is None, None
+    except ConfigInvalidError as exc:
+        return settings.extraction_auth == "subscription", str(exc)
 
 
 @contextlib.contextmanager

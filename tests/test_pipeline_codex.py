@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
-from codex_stub import SIGNED_IN, SIGNED_OUT, CodexStub, answer, events
+from codex_stub import SIGNED_IN, SIGNED_OUT, CodexStub, answer, events, help_without
 
 from podsave.pipeline import codex
 
@@ -40,11 +42,78 @@ def test_unusable_sign_in_is_explained(
     assert expected in problem
 
 
-def test_codex_too_old_for_the_contained_call_is_unusable(codex_stub: CodexStub) -> None:
-    codex_stub.script(login=SIGNED_IN, help={"stdout": "--ephemeral --ignore-user-config"})
-    problem = codex.sign_in_problem() or ""
-    assert "too old" in problem
-    assert "--output-schema, --web-search" in problem
+@pytest.mark.parametrize("flag", ["--ignore-rules", "--web-search", "--output-schema", "--disable"])
+def test_codex_without_a_flag_the_call_uses_is_unusable(flag: str, codex_stub: CodexStub) -> None:
+    codex_stub.script(help=help_without(flag))
+    assert f"does not support {flag}" in (codex.sign_in_problem() or "")
+
+
+def test_codex_without_a_feature_the_call_turns_off_is_unusable(codex_stub: CodexStub) -> None:
+    codex_stub.script(login={"stderr": "Error: Unknown feature flag: goals\n", "code": 1})
+    assert "Unknown feature flag: goals" in (codex.sign_in_problem() or "")
+
+
+def test_the_check_reads_the_same_login_and_features_as_the_call(codex_stub: CodexStub) -> None:
+    codex_stub.script(exec=answer("{}"))
+    _complete()
+    (check,), (call,) = codex_stub.calls("login"), codex_stub.calls("exec")
+
+    def disabled(argv: list[str]) -> list[str]:
+        return [value for flag, value in itertools.pairwise(argv) if flag == "--disable"]
+
+    assert disabled(check["argv"]) == disabled(call["argv"]) != []
+    for record in (check, call):
+        assert 'cli_auth_credentials_store="file"' in record["argv"]
+
+
+def test_a_login_that_changed_since_it_was_chosen_stops_the_call(codex_stub: CodexStub) -> None:
+    codex_stub.script(login=SIGNED_IN)
+    assert codex.sign_in_problem() is None
+    codex_stub.script(login={"stderr": "Logged in using an API key - sk-***\n"}, exec=answer("{}"))
+    with pytest.raises(codex.CodexError, match="not with ChatGPT"):
+        _complete()
+    assert codex_stub.calls("exec") == []
+
+
+def test_an_unusable_temporary_directory_is_a_codex_error(
+    codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
+    assert "temporary" in (codex.sign_in_problem() or "")
+    with pytest.raises(codex.CodexError, match="temporary"):
+        _complete()
+
+
+def test_a_relative_codex_home_means_the_users_directory(
+    codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CODEX_HOME", "codex-home")
+    codex_stub.script(exec=answer("{}"))
+    _complete()
+    for command in ("login", "exec"):
+        (record,) = codex_stub.calls(command)
+        assert Path(record["env"]["CODEX_HOME"]) == tmp_path / "codex-home"
+
+
+def test_a_timeout_also_stops_what_a_launcher_started(
+    codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(codex, "REPLY_TIMEOUT_SEC", 1)
+    codex_stub.script(exec={"sleep": 20, "in_child": True})
+    started = time.monotonic()
+    with pytest.raises(codex.CodexError, match="timed out"):
+        _complete()
+    assert time.monotonic() - started < 10
+    worker = int((codex_stub.directory / "worker.pid").read_text())
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            os.kill(worker, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.05)
+    pytest.fail("the launched process is still running")
 
 
 def test_missing_codex_is_explained(codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -83,6 +152,8 @@ def test_complete_is_contained(codex_stub: CodexStub, monkeypatch: pytest.Monkey
     assert {"--ephemeral", "--ignore-user-config", "--ignore-rules"} <= set(argv)
     assert argv[argv.index("--sandbox") + 1] == "read-only"
     assert argv[argv.index("--web-search") + 1] == "disabled"
+    assert "--no-subagents" in argv
+    assert "skills.include_instructions=false" in argv
     disabled = {value for flag, value in itertools.pairwise(argv) if flag == "--disable"}
     assert {"shell_tool", "unified_exec", "apps", "hooks", "plugins", "browser_use"} <= disabled
 
