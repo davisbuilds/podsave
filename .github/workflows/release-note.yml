@@ -23,12 +23,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14.9"
+      - name: Test the release note script
+        run: python3 scripts/test_release_notes.py
 
       - name: Check the note against the commits
-        run: |
-          jq -r '.pull_request.body // ""' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/body.md"
-          python scripts/release_notes.py check --body-file "$RUNNER_TEMP/body.md" HEAD^1 HEAD^2
+        run: python3 scripts/release_notes.py check --event "$GITHUB_EVENT_PATH" HEAD^1 HEAD^2

@@ -8,8 +8,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from check_commit_subjects import CONVENTIONAL_SUBJECT, _release_base, _resolve_commit
-
+CONVENTIONAL_SUBJECT = re.compile(
+    r"^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)"
+    r"(?:\([^()\r\n]+\))?!?: \S.*$"
+)
 BREAKING_SECTION = "⚠ BREAKING CHANGES"
 BREAKING_FOOTER = re.compile(r"(?m)^BREAKING[ -]CHANGE: ")
 BREAKING_BULLET = re.compile(r"^\*\*Breaking:\*\*\s+")
@@ -36,6 +38,23 @@ class Change:
     url: str
     messages: list[str]
     body: str | None
+
+
+def _resolve_commit(revision: str) -> str:
+    command = ["git", "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}"]
+    return subprocess.check_output(command, text=True).strip()
+
+
+def release_base() -> str:
+    """Return the last released commit, or the bootstrap commit before a first release."""
+    config = json.loads(Path("release-please-config.json").read_text())
+    version = json.loads(Path(".release-please-manifest.json").read_text())["."]
+    package = config["packages"]["."]
+    tag = f"v{version}"
+    if package.get("include-component-in-tag", True) and package.get("component"):
+        tag = f"{package['component']}-{tag}"
+    tags = subprocess.check_output(["git", "tag", "--list", tag], text=True).split()
+    return _resolve_commit(f"refs/tags/{tag}" if tags else config["bootstrap-sha"])
 
 
 def release_sections() -> dict[str, str]:
@@ -217,8 +236,12 @@ def merged_changes(repo: str, base: str, head: str) -> list[Change]:
 def _check(args: argparse.Namespace) -> int:
     base, head = _resolve_commit(args.base), _resolve_commit(args.head)
     section, breaking = classify(_commit_messages(f"{base}..{head}"), release_sections())
+    if args.event:
+        body = json.loads(args.event.read_text())["pull_request"]["body"] or ""
+    else:
+        body = args.body_file.read_text()
     try:
-        validate(parse_note(args.body_file.read_text()), section, breaking)
+        validate(parse_note(body), section, breaking)
     except NoteError as error:
         print(f"Release note: {error}", file=sys.stderr)
         return 1
@@ -227,7 +250,7 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _build(args: argparse.Namespace) -> int:
-    changes = merged_changes(args.repo, _release_base(), _resolve_commit("HEAD"))
+    changes = merged_changes(args.repo, release_base(), _resolve_commit("HEAD"))
     notes, warnings = render(changes, release_sections())
     changelog, body = replace_notes(
         args.changelog.read_text(), args.pr_body.read_text(), notes, warnings
@@ -245,7 +268,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
     check = commands.add_parser("check", help="check one pull request's note")
-    check.add_argument("--body-file", type=Path, required=True)
+    source = check.add_mutually_exclusive_group(required=True)
+    source.add_argument("--body-file", type=Path, help="file holding the pull request body")
+    source.add_argument("--event", type=Path, help="GitHub pull_request event payload")
     check.add_argument("base")
     check.add_argument("head", nargs="?", default="HEAD")
     check.set_defaults(run=_check)

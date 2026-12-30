@@ -1,7 +1,7 @@
 name: Release Please
 
 on:
-  # Trusted main push only; no checkout, downloaded artifacts, or event-head code.
+  # Trusted main push only; jobs holding the App token run no repository code.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [CI]
     types: [completed]
@@ -74,6 +74,7 @@ jobs:
       pull-requests: read
     outputs:
       number: ${{ steps.build.outputs.number }}
+      branch: ${{ steps.build.outputs.branch }}
       changelog-sha: ${{ steps.build.outputs.changelog-sha }}
       changelog: ${{ steps.build.outputs.changelog }}
       body: ${{ steps.build.outputs.body }}
@@ -85,31 +86,29 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14.9"
-
       - name: Build notes from merged pull requests
         id: build
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_BRANCH: release-please--branches--main
         run: |
-          gh pr list --state open --base main --head "$RELEASE_BRANCH" \
-            --json number,body,isCrossRepository \
-            --jq '[.[] | select(.isCrossRepository | not)][0] // empty' > "$RUNNER_TEMP/pr.json"
+          gh pr list --state open --base main --limit 100 \
+            --json number,body,headRefName,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and
+              (.headRefName | startswith("release-please--branches--main")))][0] // empty' \
+            > "$RUNNER_TEMP/pr.json"
           if [ ! -s "$RUNNER_TEMP/pr.json" ]; then
             echo "No open release PR."
             exit 0
           fi
-          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$RELEASE_BRANCH" > "$RUNNER_TEMP/file.json"
+          branch=$(jq -r .headRefName "$RUNNER_TEMP/pr.json")
+          gh api "repos/$GH_REPO/contents/CHANGELOG.md?ref=$branch" > "$RUNNER_TEMP/file.json"
           jq -r .content "$RUNNER_TEMP/file.json" | base64 -d > "$RUNNER_TEMP/CHANGELOG.md"
           jq -r .body "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/body.md"
-          python scripts/release_notes.py build --repo "$GH_REPO" \
+          python3 scripts/release_notes.py build --repo "$GH_REPO" \
             --changelog "$RUNNER_TEMP/CHANGELOG.md" --pr-body "$RUNNER_TEMP/body.md"
           {
+            echo "branch=$branch"
             echo "number=$(jq -r .number "$RUNNER_TEMP/pr.json")"
             echo "changelog-sha=$(jq -r .sha "$RUNNER_TEMP/file.json")"
             echo "changelog=$(gzip -c "$RUNNER_TEMP/CHANGELOG.md" | base64 -w0)"
@@ -138,6 +137,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.build-notes.outputs.branch }}
           NUMBER: ${{ needs.build-notes.outputs.number }}
           CHANGELOG_SHA: ${{ needs.build-notes.outputs.changelog-sha }}
           CHANGELOG: ${{ needs.build-notes.outputs.changelog }}
@@ -148,7 +148,8 @@ jobs:
           if [ "$(git hash-object "$RUNNER_TEMP/CHANGELOG.md")" != "$CHANGELOG_SHA" ]; then
             base64 -w0 < "$RUNNER_TEMP/CHANGELOG.md" > "$RUNNER_TEMP/content.txt"
             jq -n --rawfile content "$RUNNER_TEMP/content.txt" --arg sha "$CHANGELOG_SHA" \
-              '{message: "chore(release): write release notes", branch: "release-please--branches--main", $sha, $content}' \
+              --arg branch "$BRANCH" \
+              '{message: "chore(release): write release notes", $branch, $sha, $content}' \
               > "$RUNNER_TEMP/file.json"
             gh api -X PUT "repos/$GH_REPO/contents/CHANGELOG.md" \
               --input "$RUNNER_TEMP/file.json" --silent
