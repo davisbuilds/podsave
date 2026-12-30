@@ -1,11 +1,21 @@
 # Changelog
 
-## Unreleased
+## [0.2.1](https://github.com/davisbuilds/podsave/compare/v0.2.0...v0.2.1) (2026-12-24)
 
-- Estimate extraction costs using the returned model and token usage. Preserve known
-  stage costs on failed runs, flag missing estimates, and record the rates used.
-- Collapse exact repeated excerpts from retry notes in search before applying the result limit.
-- Skip undecodable Markdown and malformed frontmatter during vault search.
+### Bug Fixes
+
+- `drain` continues with the rest of the queue after a network error during transcription,
+  an unreadable cached transcript or a failed note write. `save` and `retry` show a message
+  for these instead of a traceback. ([#77](https://github.com/davisbuilds/podsave/pull/77))
+- Failed runs keep the transcription cost already spent. Estimates use the model that
+  answered, flag stages with no estimate and record the rates used. ([#68](https://github.com/davisbuilds/podsave/pull/68))
+- Quote timestamps are correct for quotes with contractions or a repeated opening
+  phrase. ([#76](https://github.com/davisbuilds/podsave/pull/76))
+- `search` ignores results notes written by earlier `search --write` runs. They could make
+  the next search fail. Results note titles are now valid YAML. ([#75](https://github.com/davisbuilds/podsave/pull/75))
+- `search` shows an excerpt repeated across retry notes once, before applying the result
+  limit, so totals can be lower. ([#70](https://github.com/davisbuilds/podsave/pull/70))
+- `search` skips files it can't decode and malformed frontmatter instead of stopping. ([#71](https://github.com/davisbuilds/podsave/pull/71))
 
 ## [0.2.0](https://github.com/davisbuilds/podsave/compare/v0.1.1...v0.2.0) (2026-11-23)
 
