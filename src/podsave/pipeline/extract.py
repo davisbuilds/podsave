@@ -17,10 +17,15 @@ from openai.types.chat import ChatCompletion
 from pydantic import BaseModel, ValidationError
 
 from podsave.errors import ConfigInvalidError, PodsaveError
-from podsave.models import ExtractionResult, ExtractionUsage, Insight, VideoMeta
+from podsave.models import (
+    ExtractionResult,
+    ExtractionSettings,
+    ExtractionUsage,
+    Insight,
+    VideoMeta,
+)
 from podsave.pipeline import codex
 from podsave.storage import paths
-from podsave.storage.config import ExtractionSettings
 
 PROMPT_VERSION = "v2"
 _PROMPT_PATH = Path(__file__).parent / "prompts" / "extract_v2.md"

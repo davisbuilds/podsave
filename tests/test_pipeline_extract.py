@@ -8,9 +8,8 @@ import pytest
 from codex_stub import SIGNED_IN, CodexStub, answer, events
 
 from podsave.errors import ConfigInvalidError
-from podsave.models import Insight, VideoMeta
+from podsave.models import ExtractionSettings, Insight, VideoMeta
 from podsave.pipeline import extract
-from podsave.storage.config import ExtractionSettings
 
 _API = extract.ExtractionAccess(api_key="k")
 

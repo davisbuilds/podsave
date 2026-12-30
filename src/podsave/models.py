@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 RunStatus = Literal["complete", "transcript_only", "failed"]
 InsightKind = Literal["insight", "quote", "spicy_take"]
+ExtractionAuth = Literal["auto", "api_key", "subscription"]
 
 
 class VideoMeta(BaseModel):
@@ -51,6 +52,14 @@ class Insight(BaseModel):
     start_ms: int | None = None
     context: str | None = None
     rank: int = Field(ge=1, le=10)
+
+
+class ExtractionSettings(BaseModel):
+    """How extraction is configured to reach OpenAI."""
+
+    openai_api_key: str | None
+    extraction_auth: ExtractionAuth
+    extraction_model: str
 
 
 class ExtractionUsage(BaseModel):

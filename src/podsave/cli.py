@@ -18,12 +18,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 from podsave.errors import (
+    ConfigInvalidError,
     EmptyExtractionError,
     NoteWriteError,
     PodsaveError,
     TranscriptNotFoundError,
 )
-from podsave.models import CostEstimate, RunRecord, StageCost, VideoMeta
+from podsave.models import CostEstimate, ExtractionSettings, RunRecord, StageCost, VideoMeta
 from podsave.pipeline import download, extract, render, transcribe
 from podsave.search import filters as search_filters
 from podsave.search import index as search_index
@@ -200,10 +201,10 @@ def save(
     _process_url(url, force=force, console=Console(), focus=focus)
 
 
-def _previews_subscription(settings: config_store.ExtractionSettings) -> bool:
+def _previews_subscription(settings: ExtractionSettings) -> bool:
     try:
         return extract.resolve_access(settings).api_key is None
-    except config_store.ConfigInvalidError:
+    except ConfigInvalidError:
         return False
 
 

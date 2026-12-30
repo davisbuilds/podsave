@@ -3,23 +3,14 @@ from __future__ import annotations
 import os
 import tomllib
 from pathlib import Path
-from typing import Any, Literal, get_args
-
-from pydantic import BaseModel
+from typing import Any, get_args
 
 from podsave.errors import ConfigInvalidError, ConfigMissingError
+from podsave.models import ExtractionAuth, ExtractionSettings
 from podsave.storage import paths
 
 DEFAULT_EXTRACTION_MODEL = "gpt-6.1-terra"
 PLACEHOLDER = "REPLACE_ME"
-
-ExtractionAuth = Literal["auto", "api_key", "subscription"]
-
-
-class ExtractionSettings(BaseModel):
-    openai_api_key: str | None
-    extraction_auth: ExtractionAuth
-    extraction_model: str
 
 
 class Config(ExtractionSettings):
