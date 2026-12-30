@@ -40,6 +40,13 @@ def test_unusable_sign_in_is_explained(
     assert expected in problem
 
 
+def test_codex_too_old_for_the_contained_call_is_unusable(codex_stub: CodexStub) -> None:
+    codex_stub.script(login=SIGNED_IN, help={"stdout": "--ephemeral --ignore-user-config"})
+    problem = codex.sign_in_problem() or ""
+    assert "too old" in problem
+    assert "--output-schema, --web-search" in problem
+
+
 def test_missing_codex_is_explained(codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(codex_stub.directory / "nowhere"))
     assert "not installed" in (codex.sign_in_problem() or "")

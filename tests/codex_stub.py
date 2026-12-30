@@ -13,7 +13,7 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 args = sys.argv[1:]
-key = "login" if args[:2] == ["login", "status"] else args[0]
+key = "help" if "--help" in args else args[0]
 reply = json.loads((here / "scenario.json").read_text())[key]
 
 
@@ -41,6 +41,7 @@ sys.stderr.write(reply.get("stderr", ""))
 sys.exit(reply.get("code", 0))
 """
 
+CURRENT_HELP = {"stdout": "--ephemeral --ignore-user-config --output-schema --web-search"}
 SIGNED_IN = {"stderr": "Logged in using ChatGPT\n"}
 SIGNED_OUT = {"stderr": "Not logged in\n", "code": 1}
 
@@ -68,11 +69,17 @@ class CodexStub:
         self.script(login=SIGNED_OUT)
 
     def script(self, **scenario: dict[str, Any]) -> None:
-        (self.directory / "scenario.json").write_text(json.dumps(scenario))
+        (self.directory / "scenario.json").write_text(
+            json.dumps({"help": CURRENT_HELP, **scenario})
+        )
 
     def calls(self, command: str) -> list[dict[str, Any]]:
         log = self.directory / "calls.jsonl"
         if not log.exists():
             return []
         records = [json.loads(line) for line in log.read_text().splitlines()]
-        return [record for record in records if record["argv"][0] == command]
+        return [
+            record
+            for record in records
+            if record["argv"][0] == command and "--help" not in record["argv"]
+        ]

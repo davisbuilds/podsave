@@ -21,6 +21,7 @@ from podsave.errors import PodsaveError
 
 SIGN_IN_TIMEOUT_SEC = 15
 REPLY_TIMEOUT_SEC = 600
+_REQUIRED_FLAGS = ("--ephemeral", "--ignore-user-config", "--output-schema", "--web-search")
 _NOT_INSTALLED = "Codex CLI is not installed or not on PATH"
 _ENV_NAMES = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
 _CONFIG = ("project_doc_max_bytes=0", 'history.persistence="none"', 'approval_policy="never"')
@@ -55,13 +56,18 @@ def sign_in_problem() -> str | None:
     """Return why a ChatGPT plan can't be used here, or None when it can. Sends no content."""
     try:
         with tempfile.TemporaryDirectory(prefix="podsave-codex-") as directory:
-            status = _run(["login", "status"], Path(directory), timeout=SIGN_IN_TIMEOUT_SEC)
+            cwd = Path(directory)
+            status = _run(["login", "status"], cwd, timeout=SIGN_IN_TIMEOUT_SEC)
+            usage = _run(["exec", "--help"], cwd, timeout=SIGN_IN_TIMEOUT_SEC)
     except CodexError as exc:
         return str(exc)
     if status.returncode != 0:
         return "Codex CLI is not signed in"
     if "chatgpt" not in f"{status.stdout}\n{status.stderr}".lower():
         return "Codex CLI is signed in, but not with ChatGPT"
+    missing = [flag for flag in _REQUIRED_FLAGS if flag not in usage.stdout]
+    if missing:
+        return f"Codex CLI is too old: it does not support {', '.join(missing)}"
     return None
 
 

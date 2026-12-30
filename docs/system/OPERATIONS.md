@@ -63,8 +63,8 @@ Environment overrides:
 Extraction can run on a ChatGPT plan through the signed-in Codex CLI, or on an OpenAI
 API key:
 
-- `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in, and the API
-  key otherwise. A fallback to the paid key is printed with its reason.
+- `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in and the CLI is
+  new enough for the isolation described below, and the API key otherwise. A fallback to the paid key is printed with its reason.
 - `subscription` never uses the API key.
 - `api_key` never runs Codex.
 
