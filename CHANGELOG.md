@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0](https://github.com/davisbuilds/podsave/compare/v0.2.1...v0.3.0) (2026-12-30)
+
+
+### Features
+
+* run extraction on a ChatGPT plan through Codex CLI ([6fe006c](https://github.com/davisbuilds/podsave/commit/6fe006ca24ee6acbd79b5d56c041af1804d81cda))
+* run extraction on a ChatGPT plan through Codex CLI ([84d73fd](https://github.com/davisbuilds/podsave/commit/84d73fd29851e0ff0b349cf4cdc5df64130f3998))
+
+
+### Bug Fixes
+
+* catch a model the plan lacks before paying for a transcription ([f6b3d22](https://github.com/davisbuilds/podsave/commit/f6b3d229551582d526a7fbe1cf8c78ae5b0626ff))
+* check the Codex call podsave really makes, right before making it ([88caa76](https://github.com/davisbuilds/podsave/commit/88caa763a725ddd2133823f2dd9e323571739281))
+* price a dry run as an API call when the key is forced but missing ([7f1154c](https://github.com/davisbuilds/podsave/commit/7f1154c8442f05fc2b91d29bed5644883b7200d0))
+* reject a Codex CLI too old to extract before paid transcription ([08f4c7f](https://github.com/davisbuilds/podsave/commit/08f4c7fb690abf4e886f6f220ee599baef2a0eba))
+* stop Codex when podsave is stopped ([a13bca9](https://github.com/davisbuilds/podsave/commit/a13bca993e6f30f8151d17bde6f69357ae8c6e3c))
+
 ## [0.2.1](https://github.com/davisbuilds/podsave/compare/v0.2.0...v0.2.1) (2026-12-24)
 
 ### Bug Fixes
