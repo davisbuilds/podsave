@@ -147,21 +147,20 @@ repository-scoped GitHub App token. The jobs holding that token never check out
 code or load artifacts. Release writers serialize without cancellation. The
 preflight is a point-in-time check, not a lock against later pushes.
 
-Release notes come from the `## Release note` section of each merged pull
-request, not from commit subjects. After Release Please updates its PR, a job
-with read-only permissions checks out the tested `main` revision and runs
-`scripts/release_notes.py build`. It finds what reached `main` since the last
-tag, groups the notes by commit type, and links each pull request. A separate
-job then saves the result to `CHANGELOG.md` on the release branch and to the PR
-body, without running repository code. A change with no usable note, including a
-direct push, is published as its commit subject. The release PR lists those, and
-notes marked `None`, above the published part.
+Release notes come from the `## Release note` section of each merged pull request,
+not from commit subjects. After Release Please updates its PR, a job with read-only
+permissions builds the notes with `scripts/release_notes.py`. A second job, which runs
+no repository code, saves them to `CHANGELOG.md` and the release PR body. A change with
+no usable note is published as its commit subject and listed above the published notes
+for review.
 
-Every `main` push rebuilds the notes, so do not edit them in the release PR. Edit
-the source pull request's section and rerun the latest Release Please run. The
-`Release note` check on each PR requires a section that fits its commits. Try it
-locally with
-`python3 scripts/release_notes.py check --body-file FILE origin/main`.
+Every `main` push rebuilds the notes, so do not edit them in the release PR. Edit the
+source pull request's section and rerun the latest Release Please run. The `Release
+note` check on each PR requires a section that fits its commits and title, because the
+merge commit carries the title to Release Please. Try it locally with
+`python3 scripts/release_notes.py check --title TITLE --body-file FILE origin/main`.
+The script and its test, `python3 scripts/test_release_notes.py`, are shared unchanged
+with other repositories, so change every copy together.
 
 Setup requires Actions variable `RELEASE_APP_CLIENT_ID`, secret
 `RELEASE_APP_PRIVATE_KEY`, and an App installation on this repository with
@@ -204,6 +203,7 @@ uv run ruff check .
 uv run ruff format --check .
 python3 scripts/check_comments.py
 python3 scripts/check_commit_subjects.py origin/main
+python3 scripts/test_release_notes.py
 uv run pytest -q
 ./podsave --help
 ```
