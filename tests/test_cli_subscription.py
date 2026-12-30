@@ -137,6 +137,19 @@ def test_dry_run_shows_the_subscription_instead_of_a_price(
     assert codex_stub.calls("exec") == []
 
 
+def test_dry_run_prices_a_forced_api_run_that_has_no_key_yet(
+    vault: Path, codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    codex_stub.script(login=SIGNED_IN)
+    _write_config(vault, auth="api_key")
+    meta = _cached_video()
+    monkeypatch.setattr(download, "probe", lambda url: meta)
+    result = runner.invoke(app, ["save", "--dry-run", meta.url])
+    assert result.exit_code == 0, result.output
+    assert "subscription" not in result.stdout
+    assert "$0.01" in result.stdout
+
+
 def test_doctor_reports_missing_extraction_access(vault: Path, codex_stub: CodexStub) -> None:
     broken = runner.invoke(app, ["doctor"])
     assert "not signed in" in " ".join(broken.stdout.split())

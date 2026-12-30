@@ -68,6 +68,8 @@ class ExtractionAccess:
 def resolve_access(settings: ExtractionSettings) -> ExtractionAccess:
     """Pick the ChatGPT plan or the API key once, before any paid work starts."""
     if settings.extraction_auth == "api_key":
+        if settings.openai_api_key is None:
+            raise ConfigInvalidError(f"missing api keys: openai — edit {paths.config_path()}")
         return ExtractionAccess(api_key=settings.openai_api_key)
     problem = codex.sign_in_problem()
     if problem is None:
