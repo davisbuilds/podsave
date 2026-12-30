@@ -10,6 +10,9 @@ import pytest
 from podsave.errors import TranscriptionError
 from podsave.pipeline import transcribe
 
+# WHY: test isolation clears PODSAVE_* before each test, so the opted-in run reads its key here.
+_INTEGRATION_KEY = os.environ.get("PODSAVE_ASSEMBLYAI_API_KEY")
+
 
 class _FakeTranscript:
     def __init__(self, *, status: Any, error: str | None, response: dict[str, Any] | None) -> None:
@@ -63,9 +66,8 @@ def test_transcribe_raises_when_audio_missing(tmp_path: Path) -> None:
 )
 def test_integration_real_transcription(tmp_path: Path) -> None:
     """Hits real AssemblyAI. Requires PODSAVE_ASSEMBLYAI_API_KEY and a short audio fixture."""
-    key = os.environ.get("PODSAVE_ASSEMBLYAI_API_KEY")
     fixture = os.environ.get("PODSAVE_INTEGRATION_AUDIO")
-    if not key or not fixture:
+    if not _INTEGRATION_KEY or not fixture:
         pytest.skip("set PODSAVE_ASSEMBLYAI_API_KEY and PODSAVE_INTEGRATION_AUDIO")
-    raw = transcribe.transcribe(Path(fixture), api_key=key)
+    raw = transcribe.transcribe(Path(fixture), api_key=_INTEGRATION_KEY)
     assert "text" in raw

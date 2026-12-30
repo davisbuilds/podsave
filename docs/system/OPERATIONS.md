@@ -35,7 +35,6 @@ Required config values:
 
 | Key | Used For |
 | --- | --- |
-| `api_keys.openai` | Structured extraction through OpenAI |
 | `api_keys.assemblyai` | Diarized speech-to-text through AssemblyAI |
 
 Optional config values:
@@ -43,7 +42,9 @@ Optional config values:
 | Key | Default | Used For |
 | --- | --- | --- |
 | `paths.vault` | `~/obsd/Resources/Podsave` | Obsidian note output |
-| `extraction.model` | `gpt-5.4-mini` | OpenAI extraction model |
+| `extraction.auth` | `auto` | `auto`, `subscription` or `api_key`; see [extraction access](#extraction-access) |
+| `extraction.model` | `gpt-6.1-terra` | OpenAI extraction model. Leave it unset to follow the default |
+| `api_keys.openai` | none | OpenAI API key for `api_key`, or the `auto` fallback |
 
 Environment overrides:
 
@@ -51,10 +52,45 @@ Environment overrides:
 - `PODSAVE_OPENAI_API_KEY`
 - `PODSAVE_ASSEMBLYAI_API_KEY`
 - `PODSAVE_VAULT_PATH`
+- `PODSAVE_EXTRACTION_AUTH`
 - `PODSAVE_EXTRACTION_MODEL`
 
 `PODSAVE_HOME` is heavily used by tests. Avoid hard-coding `~/.podsave`; use
 `src/podsave/storage/paths.py`.
+
+### Extraction access
+
+Extraction can run on a ChatGPT plan through the signed-in Codex CLI, or on an OpenAI
+API key:
+
+- `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in and the CLI
+  supports the isolation described below and offers the configured model, and the API key
+  otherwise. A fallback to the paid key is printed with its reason. A Codex login kept in
+  the system keyring instead of Codex's default file counts as signed out;
+  `codex login -c 'cli_auth_credentials_store="file"'` saves one to the file.
+- `subscription` never uses the API key.
+- `api_key` never runs Codex.
+
+Podsave settles this before it downloads or transcribes anything, so a missing sign-in
+does not cost a transcription. It checks the ChatGPT sign-in again right before the call,
+so a login that changed meanwhile stops the run. A subscription call that fails is not
+retried on the API key: fix the cause and run `retry`.
+
+On the subscription, podsave runs `codex exec` in an empty temporary directory with a
+read-only sandbox. Shell, file, browser, app and subagent tools, web search, skills, user
+config, project instructions and session history are off, and provider API keys are left
+out of its environment. Codex still offers the model a few built-in tools, including a
+JavaScript scratchpad with no file access and a patch tool. The sandbox blocks the patch
+tool's writes, but its error can confirm whether a file contains a line the model guesses.
+Codex also still adds a global `AGENTS.md` from `CODEX_HOME`, which can influence
+the wording of a note.
+
+The call uses the plan's limits, and the ChatGPT account's own data and training settings
+apply to the transcript. Codex offers a smaller set of models than the API. Remove a pinned
+`extraction.model` that it does not offer to use the default.
+
+Codex would load an installed skill that a transcript happens to name as `$skill`, so
+podsave sends an invisible character after each such `$` and removes it from the reply.
 
 ## Paid Pipeline Safety
 
@@ -62,7 +98,7 @@ Environment overrides:
 
 - Always use `./podsave save --dry-run "<youtube-url>"` before a first paid run.
 - Do not run `save`, `drain`, or `retry` with placeholder keys.
-- `retry <video_id>` skips download and STT but still spends extraction tokens.
+- `retry <video_id>` skips download and STT but still spends extraction tokens or plan usage.
 - `drain` continues past failures and leaves failed URLs in the queue.
 - `PODSAVE_INTEGRATION=1 uv run pytest -q` enables the real AssemblyAI
   transcription test when `PODSAVE_ASSEMBLYAI_API_KEY` and
@@ -229,7 +265,7 @@ For pipeline changes, add targeted coverage around the affected boundary:
 
 | Path | Meaning | Notes |
 | --- | --- | --- |
-| `~/.podsave/config.toml` | API keys, vault path, model | User-edited; env vars override |
+| `~/.podsave/config.toml` | API keys, vault path, extraction access and model | User-edited; env vars override |
 | `~/.podsave/queue.txt` | Pending URLs | Plain text; duplicates allowed intentionally |
 | `~/.podsave/transcripts/<video_id>.json` | Raw STT response | Reused forever unless manually deleted |
 | `~/.podsave/transcripts/<video_id>.meta.json` | Video metadata snapshot | Written with transcript |
@@ -240,8 +276,8 @@ For pipeline changes, add targeted coverage around the affected boundary:
 ## Recovery And Cleanup
 
 - Missing config: run `./podsave init`, then edit `~/.podsave/config.toml`.
-- Placeholder keys: edit `config.toml` or set `PODSAVE_OPENAI_API_KEY` and
-  `PODSAVE_ASSEMBLYAI_API_KEY`.
+- Placeholder keys: edit `config.toml` or set `PODSAVE_ASSEMBLYAI_API_KEY`, plus
+  `PODSAVE_OPENAI_API_KEY` when extraction uses the API.
 - Failed after transcription: run `./podsave retry <video_id>` to reuse the cached
   transcript.
 - Failed queue item: inspect the error from `drain`; the URL remains in `queue.txt`.
@@ -259,6 +295,8 @@ transcripts, logs, queue entries, or vault notes.
 | --- | --- |
 | `config not found` | Run `./podsave init` or set `PODSAVE_HOME` to the intended state directory. |
 | `missing api keys` | Replace `REPLACE_ME` values in `config.toml` or set env overrides. |
+| `no way to run extraction` | Run `codex login` with a ChatGPT plan, or set the openai key. |
+| `model is not supported when using Codex` | Remove `extraction.model` from the config, or set `extraction.auth` to `api_key`. |
 | Video rejected for duration | Use `--force` only after intentionally accepting short/long-video behavior. |
 | Playlist rejected | Use an individual YouTube video URL; playlist expansion is intentionally unsupported. |
 | No note after focused retry | Broaden `--focus` or retry without focus; zero focused items are logged as failed. |

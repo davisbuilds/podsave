@@ -6,14 +6,14 @@ What `podsave` does today, keyed to the CLI surface.
 
 ### `podsave init [--no-prompt] [--overwrite]`
 
-Creates `~/.podsave/` with `config.toml`, `queue.txt`, `processed.jsonl`, `transcripts/`, `tmp/`. In interactive mode prompts for OpenAI and AssemblyAI keys (hidden input). With `--no-prompt`, writes `REPLACE_ME` placeholders. When run from inside the project directory, also symlinks `./queue.txt → ~/.podsave/queue.txt` so the queue is editable in the project's editor.
+Creates `~/.podsave/` with `config.toml`, `queue.txt`, `processed.jsonl`, `transcripts/`, `tmp/`. In interactive mode prompts for OpenAI and AssemblyAI keys (hidden input); the OpenAI key can stay empty when extraction runs on a ChatGPT plan through Codex CLI. With `--no-prompt`, writes `REPLACE_ME` placeholders. When run from inside the project directory, also symlinks `./queue.txt → ~/.podsave/queue.txt` so the queue is editable in the project's editor.
 
 ### `podsave save <url> [--dry-run] [--force] [--focus TEXT]`
 
 Processes one YouTube URL end-to-end.
 
-- **`--dry-run`**: prints metadata and a cost estimate for a fresh run using the configured extraction model. For an unpriced model it displays the known subtotal. Only the YouTube metadata probe uses the network; API credentials are optional.
-- **default**: probe → guard duration → (download + transcribe | cached transcript) → extract → render → write note to vault → append log entry. Prints per-stage status with rich; ends with an estimated cost or known subtotal for the run.
+- **`--dry-run`**: prints metadata and a cost estimate for a fresh run using the configured extraction model. For an unpriced model it displays the known subtotal, and on a ChatGPT plan it shows `subscription` instead of a price. It checks the local Codex sign-in; only the YouTube metadata probe sends a request, and credentials are optional.
+- **default**: probe → guard duration → check [extraction access](OPERATIONS.md#extraction-access) → (download + transcribe | cached transcript) → extract → render → write note to vault → append log entry. Prints per-stage status with rich; ends with an estimated cost or known subtotal for the run.
 - **`--force`**: bypasses the 15m floor / 4h ceiling duration guard.
 - **`--focus TEXT`**: narrows extraction to items relevant to a free-form lens (e.g. `--focus "career advice"`). The note lands as a separate file with `(focus: <slug>)` in the basename and `podsave/<slug>` as a sub-tag, so different lenses on the same video coexist. If the model returns zero items, the CLI refuses to write a note (exits 1, logs a `failed` RunRecord). Empty/whitespace focus is treated as no focus.
 - Playlist URLs are rejected before any network call with a `PlaylistURLError`.
@@ -26,7 +26,7 @@ An empty queue or a batch with at least one success exits 0. A nonempty batch in
 
 ### `podsave retry <video_id> [--focus TEXT]`
 
-Loads a cached transcript + meta for `video_id` and re-runs extract + render only. No download, no STT spend — only OpenAI tokens. The new note lands as `(v2)`, `(v3)`, etc. alongside the existing versions. Errors cleanly if no transcript is cached.
+Loads a cached transcript + meta for `video_id` and re-runs extract + render only. No download, no STT spend — only extraction, on a ChatGPT plan or OpenAI tokens. The new note lands as `(v2)`, `(v3)`, etc. alongside the existing versions. Errors cleanly if no transcript is cached.
 
 Supports `--focus TEXT` with the same semantics as `save --focus`: the focused note lands as its own file (`(focus: <slug>)` basename + `podsave/<slug>` sub-tag) and versions independently from broad and other-focus runs of the same video.
 
@@ -52,7 +52,7 @@ Inspects `~/.podsave/` for housekeeping issues:
 
 - **Tmp orphans**: leftover audio in `~/.podsave/tmp/` (filename + size). With `--clean`, these are deleted.
 - **Cached transcripts without a complete run**: `<video_id>` + cached title — hint to `podsave retry <video_id>`.
-- **Config sanity**: missing or placeholder API keys, vault path that doesn't yet exist.
+- **Config sanity**: missing or placeholder API keys, no usable extraction access, vault path that doesn't yet exist.
 
 Read-only by default. `--clean` only ever touches files in `~/.podsave/tmp/` — never deletes transcripts (use `podsave retry` to re-extract from them, or delete the JSON manually to force re-transcription).
 
@@ -98,7 +98,7 @@ published: 2026-04-17
 duration: 19m 40s
 processed: 2026-04-23T11:30:47
 version: 1
-model: gpt-5.4-mini
+model: gpt-6.1-terra
 prompt_version: v1
 cost_usd: 0.007
 tags:
