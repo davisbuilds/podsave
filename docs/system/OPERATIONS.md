@@ -64,8 +64,8 @@ Extraction can run on a ChatGPT plan through the signed-in Codex CLI, or on an O
 API key:
 
 - `auto` uses Codex CLI when `codex login status` reports a ChatGPT sign-in and the CLI
-  supports the isolation described below, and the API key otherwise. A fallback to the
-  paid key is printed with its reason. A Codex login kept in the system keyring instead of
+  supports the isolation described below and offers the configured model, and the API key
+  otherwise. A fallback to the paid key is printed with its reason. A Codex login kept in the system keyring instead of
   Codex's default file counts as signed out.
 - `subscription` never uses the API key.
 - `api_key` never runs Codex.
@@ -83,8 +83,11 @@ same sandbox, and still adds a global `AGENTS.md` from `CODEX_HOME`, which can i
 the wording of a note.
 
 The call uses the plan's limits, and the ChatGPT account's own data and training settings
-apply to the transcript. Codex offers a smaller set of models than the API, so a pinned
-`extraction.model` can fail there.
+apply to the transcript. Codex offers a smaller set of models than the API. Remove a pinned
+`extraction.model` that it does not offer to use the default.
+
+Codex would load an installed skill that a transcript happens to name as `$skill`, so
+podsave sends an invisible character after each such `$` and removes it from the reply.
 
 ## Paid Pipeline Safety
 

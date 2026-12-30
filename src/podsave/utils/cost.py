@@ -13,7 +13,9 @@ _ASSEMBLYAI_RATE_SOURCE = "https://www.assemblyai.com/blog/introducing-universal
 _OPENAI_RATE_AS_OF = date(2026, 12, 30)
 _LONG_CONTEXT_FAMILIES = {"gpt-5.4", "gpt-6.1-terra"}
 _OPENAI_RATES = {
-    "gpt-6.1-terra": ("gpt-6.1-terra", 1.00, 5.00),
+    # WHY: a new transcript is written to OpenAI's prompt cache by default, which is billed at $1.25
+    # instead of the $1.00 base input rate.
+    "gpt-6.1-terra": ("gpt-6.1-terra", 1.25, 5.00),
     "gpt-5.4-mini": ("gpt-5.4-mini", 0.75, 4.50),
     "gpt-5.4-mini-2026-03-17": ("gpt-5.4-mini", 0.75, 4.50),
     "gpt-5.4": ("gpt-5.4", 2.50, 15.00),

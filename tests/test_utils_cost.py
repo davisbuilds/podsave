@@ -44,12 +44,12 @@ def test_format_duration_over_hour() -> None:
 def test_default_model_has_a_published_rate() -> None:
     est = cost_utils.estimate(3600)
     assert est.extraction.model == "gpt-6.1-terra"
-    assert est.extraction.usd == 0.0145
+    assert est.extraction.usd == 0.0175
 
 
 def test_large_terra_prompts_use_published_long_context_rates() -> None:
     usage = ExtractionUsage(model="gpt-6.1-terra", input_tokens=280_000, output_tokens=1000)
-    assert cost_utils.extraction_cost("gpt-6.1-terra", usage).usd == 0.5675
+    assert cost_utils.extraction_cost("gpt-6.1-terra", usage).usd == 0.7075
 
 
 def test_subscription_extraction_costs_nothing_and_keeps_its_usage() -> None:

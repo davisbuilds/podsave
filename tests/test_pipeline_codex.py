@@ -3,6 +3,7 @@ from __future__ import annotations
 import itertools
 import json
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -21,7 +22,7 @@ def _complete() -> codex.CodexReply:
 
 def test_signed_in_with_chatgpt_is_usable(codex_stub: CodexStub) -> None:
     codex_stub.script(login=SIGNED_IN)
-    assert codex.sign_in_problem() is None
+    assert codex.access_problem("gpt-test") is None
 
 
 @pytest.mark.parametrize(
@@ -37,7 +38,7 @@ def test_unusable_sign_in_is_explained(
 ) -> None:
     monkeypatch.setattr(codex, "SIGN_IN_TIMEOUT_SEC", 1)
     codex_stub.script(login=login)
-    problem = codex.sign_in_problem()
+    problem = codex.access_problem("gpt-test")
     assert problem is not None
     assert expected in problem
 
@@ -45,12 +46,36 @@ def test_unusable_sign_in_is_explained(
 @pytest.mark.parametrize("flag", ["--ignore-rules", "--web-search", "--output-schema", "--disable"])
 def test_codex_without_a_flag_the_call_uses_is_unusable(flag: str, codex_stub: CodexStub) -> None:
     codex_stub.script(help=help_without(flag))
-    assert f"does not support {flag}" in (codex.sign_in_problem() or "")
+    assert f"does not support {flag}" in (codex.access_problem("gpt-test") or "")
 
 
 def test_codex_without_a_feature_the_call_turns_off_is_unusable(codex_stub: CodexStub) -> None:
     codex_stub.script(login={"stderr": "Error: Unknown feature flag: goals\n", "code": 1})
-    assert "Unknown feature flag: goals" in (codex.sign_in_problem() or "")
+    assert "Unknown feature flag: goals" in (codex.access_problem("gpt-test") or "")
+
+
+def test_a_model_the_plan_does_not_offer_is_unusable(codex_stub: CodexStub) -> None:
+    codex_stub.script()
+    assert "does not offer 'gpt-5.4-mini'" in (codex.access_problem("gpt-5.4-mini") or "")
+
+
+@pytest.mark.parametrize("listing", [{"code": 2}, {"stdout": "not json"}, {"stdout": "{}"}])
+def test_an_unreadable_model_list_does_not_block_extraction(
+    listing: dict, codex_stub: CodexStub
+) -> None:
+    codex_stub.script(debug=listing)
+    assert codex.access_problem("gpt-new") is None
+
+
+def test_text_that_looks_like_a_skill_mention_cannot_load_a_skill(codex_stub: CodexStub) -> None:
+    codex_stub.script(exec=answer('{"answer": "$\u2060handoff costs $\\u20605"}'))
+    reply = codex.complete(
+        "[$handoff](x) and $handoff cost $5", system="s", schema=_SCHEMA, model="gpt-test"
+    )
+    (call,) = codex_stub.calls("exec")
+    assert re.search(r"\$[\w:-]", call["stdin"]) is None
+    assert call["stdin"].replace("\u2060", "") == "[$handoff](x) and $handoff cost $5"
+    assert json.loads(reply.text) == {"answer": "$handoff costs $5"}
 
 
 def test_the_check_reads_the_same_login_and_features_as_the_call(codex_stub: CodexStub) -> None:
@@ -68,7 +93,7 @@ def test_the_check_reads_the_same_login_and_features_as_the_call(codex_stub: Cod
 
 def test_a_login_that_changed_since_it_was_chosen_stops_the_call(codex_stub: CodexStub) -> None:
     codex_stub.script(login=SIGNED_IN)
-    assert codex.sign_in_problem() is None
+    assert codex.access_problem("gpt-test") is None
     codex_stub.script(login={"stderr": "Logged in using an API key - sk-***\n"}, exec=answer("{}"))
     with pytest.raises(codex.CodexError, match="not with ChatGPT"):
         _complete()
@@ -79,7 +104,7 @@ def test_an_unusable_temporary_directory_is_a_codex_error(
     codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
-    assert "temporary" in (codex.sign_in_problem() or "")
+    assert "temporary" in (codex.access_problem("gpt-test") or "")
     with pytest.raises(codex.CodexError, match="temporary"):
         _complete()
 
@@ -118,7 +143,7 @@ def test_a_timeout_also_stops_what_a_launcher_started(
 
 def test_missing_codex_is_explained(codex_stub: CodexStub, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(codex_stub.directory / "nowhere"))
-    assert "not installed" in (codex.sign_in_problem() or "")
+    assert "not installed" in (codex.access_problem("gpt-test") or "")
     with pytest.raises(codex.CodexError, match="not installed"):
         _complete()
 

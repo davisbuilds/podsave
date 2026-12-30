@@ -71,14 +71,15 @@ def resolve_access(settings: ExtractionSettings) -> ExtractionAccess:
         if settings.openai_api_key is None:
             raise ConfigInvalidError(f"missing api keys: openai — edit {paths.config_path()}")
         return ExtractionAccess(api_key=settings.openai_api_key)
-    problem = codex.sign_in_problem()
+    problem = codex.access_problem(settings.extraction_model)
     if problem is None:
         return ExtractionAccess()
     if settings.extraction_auth == "auto" and settings.openai_api_key:
         return ExtractionAccess(api_key=settings.openai_api_key, fallback_reason=problem)
     raise ConfigInvalidError(
         f"no way to run extraction: {problem}\n"
-        "Install Codex CLI and run `codex login` with a ChatGPT plan, or set the openai key in "
+        "Install Codex CLI and run `codex login` with a ChatGPT plan, remove the [extraction] "
+        "model line to use the default model, or set the openai key in "
         f'{paths.config_path()} with [extraction] auth = "auto" or "api_key"'
     )
 

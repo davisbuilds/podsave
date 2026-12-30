@@ -57,6 +57,7 @@ _FLAGS = [
     "--output-schema",
     "--disable",
 ]
+MODELS = {"stdout": json.dumps({"models": [{"slug": "gpt-test"}, {"slug": "gpt-6.1-terra"}]})}
 SIGNED_IN = {"stderr": "Logged in using ChatGPT\n"}
 SIGNED_OUT = {"stderr": "Not logged in\n", "code": 1}
 
@@ -89,7 +90,7 @@ class CodexStub:
 
     def script(self, **scenario: dict[str, Any]) -> None:
         (self.directory / "scenario.json").write_text(
-            json.dumps({"help": help_without(), "login": SIGNED_IN, **scenario})
+            json.dumps({"help": help_without(), "login": SIGNED_IN, "debug": MODELS, **scenario})
         )
 
     def calls(self, command: str) -> list[dict[str, Any]]:

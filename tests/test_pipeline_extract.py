@@ -603,6 +603,21 @@ def test_auto_falls_back_to_the_api_key_and_says_why(codex_stub: CodexStub) -> N
     assert "not signed in" in (access.fallback_reason or "")
 
 
+def test_auto_uses_the_key_for_a_pinned_model_the_plan_does_not_offer(
+    codex_stub: CodexStub,
+) -> None:
+    codex_stub.script()
+    settings = _settings("auto", "sk-test")
+    settings.extraction_model = "gpt-5.4-mini"
+    access = extract.resolve_access(settings)
+    assert access.api_key == "sk-test"
+    assert "does not offer 'gpt-5.4-mini'" in (access.fallback_reason or "")
+
+    settings.openai_api_key = None
+    with pytest.raises(ConfigInvalidError, match=r"remove the \[extraction\] model line"):
+        extract.resolve_access(settings)
+
+
 def test_api_key_auth_never_consults_codex(codex_stub: CodexStub) -> None:
     codex_stub.script(login=SIGNED_IN)
     access = extract.resolve_access(_settings("api_key", "sk-test"))

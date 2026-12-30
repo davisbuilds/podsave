@@ -26,6 +26,9 @@ from podsave.errors import PodsaveError
 
 SIGN_IN_TIMEOUT_SEC = 15
 REPLY_TIMEOUT_SEC = 600
+# WHY: Codex loads the full instructions of any installed skill a prompt names as `$skill`, and has
+# no switch for it. An invisible joiner after the `$` keeps the text readable and unmatched.
+_JOINER = "\u2060"
 _NOT_INSTALLED = "Codex CLI is not installed or not on PATH"
 _ENV_NAMES = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR")
 _CONFIG = (
@@ -66,13 +69,14 @@ class CodexReply:
     output_tokens: int | None = None
 
 
-def sign_in_problem() -> str | None:
+def access_problem(model: str) -> str | None:
     """Return why a ChatGPT plan can't be used here, or None when it can. Sends no content."""
     try:
         with _private_directory() as cwd:
             args = ["login", "status", *_LOGIN_STORE, *_FEATURES_OFF]
             status = _run(args, cwd, timeout=SIGN_IN_TIMEOUT_SEC)
             usage = _run(["exec", "--help"], cwd, timeout=SIGN_IN_TIMEOUT_SEC)
+            catalog = _run(["debug", "models", *_LOGIN_STORE], cwd, timeout=SIGN_IN_TIMEOUT_SEC)
             call_args = _call_args(cwd, system="", schema={}, model="")
     except CodexError as exc:
         return str(exc)
@@ -87,18 +91,31 @@ def sign_in_problem() -> str | None:
     missing = [arg for arg in call_args if arg.startswith("--") and arg not in supported]
     if missing:
         return f"this Codex CLI version does not support {', '.join(dict.fromkeys(missing))}"
+    offered = _offered_models(catalog)
+    if offered and model not in offered:
+        return f"Codex CLI does not offer {model!r} on this plan"
     return None
+
+
+def _offered_models(catalog: subprocess.CompletedProcess[str]) -> set[str]:
+    """Models this account can use, or an empty set when Codex can't say."""
+    try:
+        models = json.loads(catalog.stdout)["models"]
+        return {model["slug"] for model in models} if catalog.returncode == 0 else set()
+    except ValueError, KeyError, TypeError:
+        return set()
 
 
 def complete(prompt: str, *, system: str, schema: dict[str, Any], model: str) -> CodexReply:
     """Return the model's reply, shaped by `schema`, or raise CodexError."""
     # WHY: transcription can take long enough for the login chosen before it to change, and a call
     # on an API-key login would be paid. forced_login_method would sign the user out instead.
-    if problem := sign_in_problem():
+    if problem := access_problem(model):
         raise CodexError(problem)
     with _private_directory() as cwd:
         args = _call_args(cwd, system=system, schema=schema, model=model)
-        result = _run(args, cwd, stdin=prompt, timeout=REPLY_TIMEOUT_SEC)
+        text = re.sub(r"\$(?=[\w:-])", f"${_JOINER}", prompt)
+        result = _run(args, cwd, stdin=text, timeout=REPLY_TIMEOUT_SEC)
     return _parse_reply(result)
 
 
@@ -184,6 +201,7 @@ def _parse_reply(result: subprocess.CompletedProcess[str]) -> CodexReply:
     if completed is None or not text:
         raise CodexError(failure or "Codex CLI returned no reply")
     usage = completed.get("usage") or {}
+    text = text.replace(_JOINER, "").replace("\\u2060", "")
     return CodexReply(text, usage.get("input_tokens"), usage.get("output_tokens"))
 
 

@@ -87,7 +87,8 @@ The rate table in `src/podsave/utils/cost.py` is deliberately finite:
 - AssemblyAI `universal-3-pro` uses the historical base transcription estimate
   of $0.21/hr against the YouTube metadata duration. If AssemblyAI reports a
   different model, its pricing is unknown. [AssemblyAI launch pricing, 2026-02-03](https://www.assemblyai.com/blog/introducing-universal-3-pro)
-- GPT-6.1 Terra uses $1.00/M input and $5.00/M output tokens, GPT-5.4 mini $0.75/M and
+- GPT-6.1 Terra uses $1.25/M input, the cache-write rate a new transcript is billed at
+  (its base rate is $1.00/M), and $5.00/M output tokens, GPT-5.4 mini $0.75/M and
   $4.50/M, and GPT-5.4 $2.50/M and $15.00/M. Terra and GPT-5.4 apply the published
   long-context multipliers.
   The rate table matches the documented aliases and exact snapshots.
