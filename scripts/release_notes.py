@@ -117,9 +117,9 @@ def validate(note: Note | None, section: str | None, breaking: bool) -> None:
 
 
 def _subject_entry(messages: list[str], sections: dict[str, str]) -> str:
-    subjects = [message.split("\n", 1)[0] for message in messages]
-    subject = next(line for line in subjects if classify([line], sections) != (None, False))
-    text = subject.split(": ", 1)[1].strip().rstrip(".")
+    released = [message for message in messages if classify([message], sections) != (None, False)]
+    message = next((item for item in released if classify([item], sections)[1]), released[0])
+    text = message.split("\n", 1)[0].split(": ", 1)[1].strip().rstrip(".")
     return f"{text[0].upper()}{text[1:]}."
 
 

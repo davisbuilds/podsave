@@ -236,6 +236,17 @@ def test_build_reports_missing_notes_without_publishing_the_warning(repo: Path, 
     assert "unreleased" not in _published(pr_body)
 
 
+@pytest.mark.parametrize(
+    "message",
+    ["refactor!: change storage", "refactor: change storage\n\nBREAKING CHANGE: migrate notes"],
+)
+def test_build_falls_back_to_the_breaking_commit(repo: Path, pulls: dict, message: str):
+    _merge(repo, pulls, 1, ["fix: tidy output", message], "No section here.")
+    changelog, pr_body = _build(repo, pulls)
+    assert "### ⚠ BREAKING CHANGES\n\n- Change storage. ([#1]" in changelog
+    assert "Change storage" in pr_body.split("\n---\n")[0]
+
+
 def test_build_says_so_when_nothing_is_visible(repo: Path, pulls: dict):
     _merge(repo, pulls, 1, ["fix: internal"], _note("None: internal only."))
     changelog, pr_body = _build(repo, pulls)
