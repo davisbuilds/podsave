@@ -112,6 +112,8 @@ If a release PR advances the manifest before its tag exists, the bootstrap
 fallback checks a broader range conservatively. A later valid push cannot clear
 an earlier unclassified unreleased commit whose CI failed.
 
+A `Release note` workflow checks each PR's description and reruns when it is edited.
+
 CI runs on Python 3.14 with `uv sync --locked --extra dev`.
 
 ## Releases
@@ -141,9 +143,25 @@ refactoring, and maintenance commits alone do not trigger releases.
 
 `.github/workflows/release-please.yml` runs only after successful same-repository
 `main` push CI, confirms that `main` still matches the tested SHA, then uses a
-repository-scoped GitHub App token. It never checks out event-head code or loads
-its artifacts. Release writers serialize without cancellation. The preflight is
-a point-in-time check, not a lock against later pushes.
+repository-scoped GitHub App token. The jobs holding that token never check out
+code or load artifacts. Release writers serialize without cancellation. The
+preflight is a point-in-time check, not a lock against later pushes.
+
+Release notes come from the `## Release note` section of each merged pull
+request, not from commit subjects. After Release Please updates its PR, a job
+with read-only permissions checks out the tested `main` revision and runs
+`scripts/release_notes.py build`. It finds what reached `main` since the last
+tag, groups the notes by commit type, and links each pull request. A separate
+job then saves the result to `CHANGELOG.md` on the release branch and to the PR
+body, without running repository code. A change with no usable note, including a
+direct push, is published as its commit subject. The release PR lists those, and
+notes marked `None`, above the published part.
+
+Every `main` push rebuilds the notes, so do not edit them in the release PR. Edit
+the source pull request's section and rerun the latest Release Please run. The
+`Release note` check on each PR requires a section that fits its commits. Try it
+locally with
+`python3 scripts/release_notes.py check --body-file FILE origin/main`.
 
 Setup requires Actions variable `RELEASE_APP_CLIENT_ID`, secret
 `RELEASE_APP_PRIVATE_KEY`, and an App installation on this repository with
@@ -172,7 +190,8 @@ create a fictitious tag, or rewrite published history to clear the gate.
 To install a released checkout, fetch tags, check out the selected `vX.Y.Z`, and
 run `uv sync --locked --extra dev`. For recovery, pause the release workflow and
 inspect the run, release PR, manifest, tag target, and GitHub Release before
-retrying. Fix incorrect pending metadata in the release PR. Correct a published
+retrying. Fix pending notes in the source pull request and other incorrect
+metadata in the release PR. Correct a published
 release with a follow-up commit/release; do not rewrite published tags. Returning
 to a known-good checkout does not roll back external state under `~/.podsave/`.
 

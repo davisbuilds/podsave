@@ -49,7 +49,9 @@ retained commits. Reword/squash local WIP commits before delivery.
 Use `feat` for new consumer behavior, `fix` for corrections, and `perf` for
 performance improvements. Add `!` before `:` and migration details in a
 `BREAKING CHANGE:` body/footer for incompatible CLI, config, state, or note-format
-changes. Syntax checks do not establish compatibility intent. Dependencies that
+changes. Commit types choose the version and changelog section; the PR's `## Release
+note` section supplies the published text. Syntax checks do not establish
+compatibility intent. Dependencies that
 fix a consumer bug need an appropriately classified commit or explicit release
 notes; `chore(deps)` alone does not release.
 

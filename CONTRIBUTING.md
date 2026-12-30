@@ -36,7 +36,8 @@ and review conversations are resolved.
 [Operations](docs/system/OPERATIONS.md) owns setup, offline checks, and the
 separately gated paid integration tests. [Git policy](docs/project/GIT_HISTORY_POLICY.md)
 owns retained Conventional Commits and merge strategy. Mark incompatible
-CLI/config/note changes with `!` and migration details. Review consumer meaning
+CLI/config/note changes with `!` and migration details. For changes users will
+notice, fill in the PR's Release note section; it becomes the changelog entry. Review consumer meaning
 and migration steps in the Release Please PR. A package release does not publish
 to a registry or imply a new feature-milestone label.
 
