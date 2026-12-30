@@ -82,6 +82,8 @@ yt-dlp audio → AssemblyAI diarized STT → OpenAI structured extraction → Ob
 Merge with a merge commit (default) or rebase; squash is disabled, so every PR
 commit lands in `main`. Release Please reads those commits, and CI rejects any
 subject that isn't `type(scope): description`; reword WIP commits before
-opening the PR. `main` requires `Lint & dead code`, `Test (pytest)` and
+opening the PR. For `feat`, `fix`, `perf`, `revert` or breaking commits, write the
+PR's `## Release note` section for users; it is published as the changelog entry,
+and the `Release note` check enforces it. `main` requires `Lint & dead code`, `Test (pytest)` and
 `check`. Merging a Release Please PR cuts the tag and GitHub Release (no
 registry publish). The Git policy owns the details.
