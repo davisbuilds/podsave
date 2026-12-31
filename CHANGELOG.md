@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/davisbuilds/podsave/compare/v0.2.1...v0.3.0) (2026-12-30)
+
+### Features
+
+- Extraction can run on a ChatGPT plan: podsave uses Codex CLI when it is signed in with ChatGPT, and an OpenAI API key otherwise. Set `[extraction] auth` to `subscription` or `api_key` to choose one. ([#83](https://github.com/davisbuilds/podsave/pull/83))
+- The default extraction model is now `gpt-6.1-terra`. Configs written by earlier versions pin `model = "gpt-5.4-mini"`, which Codex does not offer: they keep using the API key, or stop with an explanation when there is none. Remove that line to use the default model. ([#83](https://github.com/davisbuilds/podsave/pull/83))
+
 ## [0.2.1](https://github.com/davisbuilds/podsave/compare/v0.2.0...v0.2.1) (2026-12-24)
 
 ### Bug Fixes
